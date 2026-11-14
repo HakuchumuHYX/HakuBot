@@ -112,7 +112,7 @@ async def _tavily_search(
 
 async def web_search(query: str, *, include_images: bool) -> SearchResult:
     async with httpx.AsyncClient(
-        proxy=plugin_config.proxy, timeout=plugin_config.timeout
+        proxy=plugin_config.proxy, timeout=plugin_config.search_timeout
     ) as client:
         # 没填 DeepSeek key 时整套走 Tavily
         if not plugin_config.deepseek_api_key:

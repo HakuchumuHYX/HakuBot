@@ -82,13 +82,14 @@ class WebDrawPlan:
 
 def _image_llm_config() -> LLMClientConfig:
     return LLMClientConfig(
-        api_key=plugin_config.api_key,
-        base_url=plugin_config.base_url,
+        api_key=plugin_config.image.api_key,
+        base_url=plugin_config.image.base_url,
         model=plugin_config.image.model,
         timeout=plugin_config.image.timeout,
         proxy=plugin_config.proxy,
         # 生图不重试：超时的请求上游可能还在出图，重试会重复出图
         max_retries=0,
+        extra_body=plugin_config.image.extra_body,
     )
 
 
@@ -103,7 +104,8 @@ def _decode_reference(data_url: str, index: int) -> tuple[str, bytes, str]:
 async def request_image(
     description: str, references: list[str], *, note: str = ""
 ) -> str:
-    """有参考图走 images/edits，没有走 images/generations；返回可直接发送的图片地址"""
+    """没有参考图走 images/generations；有参考图时 openai 走 images/edits，
+    ark 仍走 generations、参考图放进 image 字段。返回可直接发送的图片地址"""
     parts = [
         plugin_config.image.prompt_prefix.strip(),
         note,
@@ -119,7 +121,12 @@ async def request_image(
         "quality": plugin_config.image.quality,
     }
 
-    if references:
+    if references and plugin_config.image.provider == "ark":
+        logger.debug(f"正在请求图生图 (images/generations)，参考图 {len(references)} 张")
+        result = await image_generation(
+            config, extra_body={"image": references}, **options
+        )
+    elif references:
         images = [
             _decode_reference(url, index)
             for index, url in enumerate(references, start=1)

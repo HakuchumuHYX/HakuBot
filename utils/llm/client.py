@@ -29,7 +29,6 @@ class LLMClientConfig:
     api_key: str
     base_url: str
     model: str
-    provider: str = "openai_compatible"
     timeout: float = 60.0
     proxy: str | None = None
     max_retries: int = 2
@@ -259,6 +258,7 @@ async def image_generation(
     model: str | None = None,
     size: str | None = None,
     quality: str | None = None,
+    extra_body: dict[str, Any] | None = None,
 ) -> ImageResult:
     used_model = model or config.model
     kwargs: dict[str, Any] = {
@@ -270,6 +270,9 @@ async def image_generation(
         kwargs["size"] = size
     if quality:
         kwargs["quality"] = quality
+    request_extra_body = {**config.extra_body, **(extra_body or {})}
+    if request_extra_body:
+        kwargs["extra_body"] = request_extra_body
 
     client = _make_client(config)
     try:
@@ -316,6 +319,8 @@ async def image_edit(
         kwargs["size"] = size
     if quality:
         kwargs["quality"] = quality
+    if config.extra_body:
+        kwargs["extra_body"] = config.extra_body
 
     client = _make_client(config)
     try:

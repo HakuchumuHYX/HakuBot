@@ -46,10 +46,10 @@ class LoopResult:
 
 def chat_llm_config(model: str | None = None) -> LLMClientConfig:
     return LLMClientConfig(
-        api_key=plugin_config.api_key,
-        base_url=plugin_config.base_url,
+        api_key=plugin_config.chat.api_key,
+        base_url=plugin_config.chat.base_url,
         model=model or plugin_config.chat.model,
-        timeout=plugin_config.timeout,
+        timeout=plugin_config.chat.timeout,
         proxy=plugin_config.proxy,
         max_tokens=plugin_config.chat.max_tokens,
         extra_body=plugin_config.chat.extra_body,
