@@ -23,7 +23,7 @@
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
         "model": "gemini-nano-banana-3",
         "size": "2K",
-        "aspect_ratio": "1:1",
+        "aspect_ratio": null,
         "search_grounding": true,
         "quality": null,
         "extra_body": {},
