@@ -27,15 +27,29 @@ class ChatConfig(ConfigModel):
 
 
 class ImageConfig(ConfigModel):
-    # 只影响带参考图的请求：openai 走 images/edits 上传文件；
-    # ark（火山方舟）没有 edits，参考图以 data URL 放进 generations 的 image 字段
-    provider: Literal["openai", "ark"]
+    # 生图上游，三选一：
+    #   openai —— 文生图走 images/generations，带参考图走 images/edits（multipart 上传）
+    #   ark（火山方舟）—— 没有 edits，带参考图也走 generations，参考图放进 image 字段
+    #   google（AI Studio）—— 走 Gemini 原生 generateContent，文生图和图生图同一个端点，
+    #     参考图作为 inline_data part 追加。配置示例：
+    #     {"provider": "google", "api_key": "<AI Studio API key>",
+    #      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    #      "model": "gemini-nano-banana-3", "size": "2K", "aspect_ratio": "16:9",
+    #      "quality": null, "extra_body": {}}
+    provider: Literal["openai", "ark", "google"]
     api_key: str
     base_url: str
     model: str
+    # openai 是像素串（1024x1024），ark 是 "1.5K"/"2K"，google 是 imageSize（1K/2K/4K/8K）
     size: str | None
-    quality: str | None  # standard, hd, medium；方舟没有这个参数，填 null
-    # 上游私有参数原样透传，例如方舟的 {"watermark": false}
+    # 只对 google 有效：画幅比例，如 1:1、16:9、9:16；留空则由模型自选
+    aspect_ratio: str | None
+    # 只对 google 有效：生图联网是否走模型自带的 Google Search grounding。
+    # 关掉就回退到自建流水线（搜资料 → 挑参考图 → 生成）
+    search_grounding: bool = True
+    quality: str | None  # standard, hd, medium；方舟和 google 没有这个参数，填 null
+    # 上游私有参数原样透传：openai/ark 放请求体顶层，google 合并进 generationConfig。
+    # google 下别填 temperature/topP/seed，模型会直接报 400
     extra_body: dict
     # Images API 没有 system 角色；该文本会作为中性默认指令放在用户需求之前
     prompt_prefix: str

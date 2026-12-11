@@ -29,7 +29,13 @@ from plugins.ai_assistant.chat import (
     save_thread,
 )
 from plugins.ai_assistant.config import plugin_config
-from plugins.ai_assistant.imagen import draw, draw_from_plan, research
+from plugins.ai_assistant.gemini_image import GeminiImage, ImageUpstreamError
+from plugins.ai_assistant.imagen import (
+    draw,
+    draw_from_plan,
+    draw_grounded,
+    research,
+)
 from plugins.ai_assistant.render import render_reply
 from plugins.ai_assistant.utils import (
     extract_pure_text,
@@ -97,6 +103,18 @@ async def _finish_failed(
         # 上游拒绝这条请求（内容审核、输入过长等），是对用户输入的判定，不算故障
         logger.warning(f"{log_context}: 请求被上游拒绝: {get_exc_desc(exc)}")
         await matcher.finish(f"{error_prefix}: {exc}")
+    if isinstance(exc, ImageUpstreamError):
+        # google 生图不走 openai SDK，这里单独映射成给用户看得懂的话
+        if exc.status_code == 429:
+            logger.warning(f"{log_context}: 上游配额超限: {exc.message}")
+            await matcher.finish(f"{error_prefix}: 上游配额已用尽或请求过于频繁，请稍后再试")
+        if exc.status_code and exc.status_code >= 500:
+            logger.warning(f"{log_context}: 上游不可用: {exc.message}")
+            await matcher.finish(
+                f"{error_prefix}: 上游服务暂时不可用（HTTP {exc.status_code}），请稍后再试"
+            )
+        logger.warning(f"{log_context}: 生图请求失败: {exc.message}")
+        await matcher.finish(f"{error_prefix}: {exc.message[:120]}")
     if isinstance(exc, APIStatusError) and exc.status_code >= 500:
         # 上游故障（含 524、CPA 冷却期的 auth_unavailable），原始 JSON 对群友没有意义
         logger.warning(f"{log_context}: 上游不可用: {get_exc_desc(exc)}")
@@ -212,6 +230,44 @@ async def _draw_and_send(
     )
 
 
+def _format_sources(result: GeminiImage) -> str:
+    """把 grounding 的搜索关键词和来源拼成一段日志文本"""
+    lines = []
+    if result.queries:
+        lines.append("模型搜索：" + "；".join(result.queries[:5]))
+    if result.sources:
+        lines.append("参考来源：")
+        for index, (title, uri) in enumerate(result.sources[:8], start=1):
+            lines.append(f"{index}. {title} {uri}")
+    return "\n".join(lines)
+
+
+async def _draw_grounded_and_send(
+    matcher: type[Matcher],
+    event: MessageEvent,
+    content_list: list,
+    error_prefix: str,
+) -> None:
+    """google 原生 grounding：一次调用出图，搜索来源只记日志"""
+    await matcher.send("正在搜索资料并绘制中，请稍候...")
+    started_at = time.perf_counter()
+    try:
+        result = await draw_grounded(content_list)
+    except Exception as exc:
+        await _finish_failed(matcher, exc, "Draw Web Error", error_prefix)
+    generation_elapsed = time.perf_counter() - started_at
+    mark_cooldown(IMAGEN_ID, event)
+
+    await matcher.send(image_segment(result.image_url))
+    if result.sources or result.queries:
+        # 搜索来源只记日志，不发群里
+        logger.info(f"Gemini grounding 资料：\n{_format_sources(result)}")
+    await matcher.finish(
+        f"使用模型：{plugin_config.image.model}\n"
+        f"生成耗费{generation_elapsed:.2f}s，联网：Google Search grounding"
+    )
+
+
 @draw_matcher.handle()
 async def handle_draw(event: MessageEvent, args: Message = CommandArg()):
     content_list = await _parse_draw_input(draw_matcher, event, args, "生图失败")
@@ -228,6 +284,10 @@ async def handle_draw_web(event: MessageEvent, args: Message = CommandArg()):
     content_list = await _parse_draw_input(draw_web_matcher, event, args, error_prefix)
     if not extract_pure_text(content_list).strip():
         await draw_web_matcher.finish("未检测到可用于搜索的文本内容。")
+
+    if plugin_config.image.provider == "google" and plugin_config.image.search_grounding:
+        await _draw_grounded_and_send(draw_web_matcher, event, content_list, error_prefix)
+        return
 
     await draw_web_matcher.send("正在搜索资料...")
     try:

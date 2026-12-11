@@ -18,11 +18,13 @@
         "history_ttl_minutes": 60
     },
     "image": {
-        "provider": "openai",
+        "provider": "google",
         "api_key": "YOUR_API_KEY",
-        "base_url": "https://api.openai.com/v1",
-        "model": "gpt-image-2",
-        "size": null,
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "model": "gemini-nano-banana-3",
+        "size": "2K",
+        "aspect_ratio": "1:1",
+        "search_grounding": true,
         "quality": null,
         "extra_body": {},
         "prompt_prefix": "请根据用户需求生成或编辑图片，准确遵循用户明确指定的主体、构图、文字、配色和风格。若提供参考图，请保留与任务相关的关键视觉特征。不要擅自套用固定画风，也不要添加用户未要求的角色、文字、水印或元素。",

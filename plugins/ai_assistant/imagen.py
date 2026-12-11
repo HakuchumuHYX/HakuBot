@@ -18,6 +18,7 @@ from utils.logging import get_exc_desc
 from utils.network.http import download_bytes
 from plugins.ai_assistant.chat import chat_llm_config, run_tool_loop, runtime_context
 from plugins.ai_assistant.config import plugin_config
+from plugins.ai_assistant.gemini_image import GeminiImage, gemini_image_generation
 from plugins.ai_assistant.search import SearchImage, format_results, web_search
 from plugins.ai_assistant.utils import (
     REFERENCE_IMAGE_MAX_SIZE,
@@ -104,8 +105,9 @@ def _decode_reference(data_url: str, index: int) -> tuple[str, bytes, str]:
 async def request_image(
     description: str, references: list[str], *, note: str = ""
 ) -> str:
-    """没有参考图走 images/generations；有参考图时 openai 走 images/edits，
-    ark 仍走 generations、参考图放进 image 字段。返回可直接发送的图片地址"""
+    """openai 没有参考图走 images/generations、有参考图走 images/edits；
+    ark 仍走 generations、参考图放进 image 字段；google 走 Gemini 的 generateContent，
+    参考图作为 inline_data part 追加。返回可直接发送的图片地址"""
     parts = [
         plugin_config.image.prompt_prefix.strip(),
         note,
@@ -121,7 +123,22 @@ async def request_image(
         "quality": plugin_config.image.quality,
     }
 
-    if references and plugin_config.image.provider == "ark":
+    if plugin_config.image.provider == "google":
+        images = [
+            _decode_reference(url, index)
+            for index, url in enumerate(references, start=1)
+        ]
+        logger.debug(f"正在请求 Gemini 生图 (generateContent)，参考图 {len(images)} 张")
+        result = await gemini_image_generation(
+            config,
+            prompt=prompt,
+            images=images,
+            aspect_ratio=plugin_config.image.aspect_ratio,
+            image_size=plugin_config.image.size,
+            extra_body=plugin_config.image.extra_body,
+        )
+        return result.image_url
+    elif references and plugin_config.image.provider == "ark":
         logger.debug(f"正在请求图生图 (images/generations)，参考图 {len(references)} 张")
         result = await image_generation(
             config, extra_body={"image": references}, **options
@@ -291,3 +308,44 @@ async def research(content_list: list) -> WebDrawPlan:
 async def draw_from_plan(plan: WebDrawPlan) -> str:
     note = REFERENCE_NOTE if plan.web_refs else ""
     return await request_image(plan.prompt, plan.references, note=note)
+
+
+GROUNDING_NOTE = (
+    "这一步需要联网：请用搜索工具查该主题的官方设定、外观特征和最新信息，再据此作图。"
+)
+
+
+async def draw_grounded(content_list: list) -> GeminiImage:
+    """google 原生 grounding：模型自己搜资料再出图。
+
+    不走「搜集 → 看图 → 生图」，用户给的参考图照样带进去。
+    """
+    description = extract_pure_text(content_list).strip()
+    references = _user_images(content_list)
+    # 光挂 google_search 工具不够：模型未必会决定去搜，得在提示词里点名
+    prompt = "\n\n".join(
+        part
+        for part in (
+            plugin_config.image.prompt_prefix.strip(),
+            f"【画面需求】\n{description}",
+            plugin_config.image.bottom_line.strip(),
+            GROUNDING_NOTE,
+        )
+        if part
+    )
+    config = _image_llm_config()
+    images = [
+        _decode_reference(url, index) for index, url in enumerate(references, start=1)
+    ]
+    logger.debug(
+        f"正在请求 Gemini 生图 (generateContent + google_search)，参考图 {len(images)} 张"
+    )
+    return await gemini_image_generation(
+        config,
+        prompt=prompt,
+        images=images,
+        aspect_ratio=plugin_config.image.aspect_ratio,
+        image_size=plugin_config.image.size,
+        extra_body=plugin_config.image.extra_body,
+        search=True,
+    )
