@@ -29,7 +29,7 @@
 
 - **[plugin_manager](https://github.com/HakuchumuHYX/HakuBot/tree/main/plugins/plugin_manager)**: 插件管理核心，基本上把所有的插件以及子功能全部接入了管理。
 - **[ai_assistant](https://github.com/HakuchumuHYX/HakuBot/tree/main/plugins/ai_assistant)**: 群 AI 助手。目前支持 chat 和生图。
-  - Chat 和生图功能可以通过加 web 后缀来进行联网搜索信息。
+  - Chat 和生图都由模型自行决定是否联网搜索；生图上游不支持时，可用「生图联网」先搜资料再画。
 - **[analysis_bilibili](https://github.com/HakuchumuHYX/HakuBot/tree/main/plugins/analysis_bilibili)**: B站链接解析。移植自 [nonebot-plugin-analysis-bilibili](https://github.com/mengshouer/nonebot_plugin_analysis_bilibili)。
 - **[daily_message](https://github.com/HakuchumuHYX/HakuBot/tree/main/plugins/daily_message)**: 群聊定时消息推送。
 - **[help_plugin](https://github.com/HakuchumuHYX/HakuBot/tree/main/plugins/help_plugin)**: 回复一段指向帮助站的文字。

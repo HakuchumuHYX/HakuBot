@@ -71,6 +71,9 @@ REFERENCE_NOTE = (
     "不要沿用这些参考图的姿势、背景和画面布局。"
 )
 
+# 只发图、不带文字时的画面描述
+NO_TEXT_DESCRIPTION = "Use the provided image as a visual reference."
+
 
 @dataclass
 class WebDrawPlan:
@@ -166,7 +169,7 @@ async def draw(content_list: list) -> str:
     description = extract_pure_text(content_list).strip()
     references = _user_images(content_list)
     if not description:
-        description = "Use the provided image as a visual reference."
+        description = NO_TEXT_DESCRIPTION
     return await request_image(description, references)
 
 
@@ -311,7 +314,8 @@ async def draw_from_plan(plan: WebDrawPlan) -> str:
 
 
 GROUNDING_NOTE = (
-    "这一步需要联网：请用搜索工具查该主题的官方设定、外观特征和最新信息，再据此作图。"
+    "你可以用搜索工具查资料。画面涉及具体的人物、作品、品牌、建筑或需要最新信息时，"
+    "先搜索确认外观特征再作图；纯风格、场景、原创主体或日常物件直接画，不必搜索。"
 )
 
 
@@ -322,7 +326,9 @@ async def draw_grounded(content_list: list) -> GeminiImage:
     """
     description = extract_pure_text(content_list).strip()
     references = _user_images(content_list)
-    # 光挂 google_search 工具不够：模型未必会决定去搜，得在提示词里点名
+    if not description:
+        description = NO_TEXT_DESCRIPTION
+    # 光挂 google_search 工具不够：得在提示词里交代什么时候该搜、什么时候不必搜
     prompt = "\n\n".join(
         part
         for part in (

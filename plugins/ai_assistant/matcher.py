@@ -230,6 +230,14 @@ async def _draw_and_send(
     )
 
 
+def _use_grounding() -> bool:
+    """google 且开启 grounding 时，生图和生图联网走同一条路"""
+    return (
+        plugin_config.image.provider == "google"
+        and plugin_config.image.search_grounding
+    )
+
+
 def _format_sources(result: GeminiImage) -> str:
     """把 grounding 的搜索关键词和来源拼成一段日志文本"""
     lines = []
@@ -248,13 +256,13 @@ async def _draw_grounded_and_send(
     content_list: list,
     error_prefix: str,
 ) -> None:
-    """google 原生 grounding：一次调用出图，搜索来源只记日志"""
-    await matcher.send("正在搜索资料并绘制中，请稍候...")
+    """google 原生 grounding：一次调用出图，搜不搜由模型定，搜索来源只记日志"""
+    await matcher.send("正在绘制中，请稍候...")
     started_at = time.perf_counter()
     try:
         result = await draw_grounded(content_list)
     except Exception as exc:
-        await _finish_failed(matcher, exc, "Draw Web Error", error_prefix)
+        await _finish_failed(matcher, exc, "Draw Error", error_prefix)
     generation_elapsed = time.perf_counter() - started_at
     mark_cooldown(IMAGEN_ID, event)
 
@@ -262,15 +270,19 @@ async def _draw_grounded_and_send(
     if result.sources or result.queries:
         # 搜索来源只记日志，不发群里
         logger.info(f"Gemini grounding 资料：\n{_format_sources(result)}")
+    searched = f"模型搜索 {len(result.queries)} 个关键词" if result.queries else "未搜索"
     await matcher.finish(
         f"使用模型：{plugin_config.image.model}\n"
-        f"生成耗费{generation_elapsed:.2f}s，联网：Google Search grounding"
+        f"生成耗费{generation_elapsed:.2f}s，联网：{searched}"
     )
 
 
 @draw_matcher.handle()
 async def handle_draw(event: MessageEvent, args: Message = CommandArg()):
     content_list = await _parse_draw_input(draw_matcher, event, args, "生图失败")
+    if _use_grounding():
+        await _draw_grounded_and_send(draw_matcher, event, content_list, "生图失败")
+        return
     await draw_matcher.send("正在绘制中，请稍候...")
     stat_text = await _draw_and_send(
         draw_matcher, event, draw(content_list), "生图失败"
@@ -282,12 +294,13 @@ async def handle_draw(event: MessageEvent, args: Message = CommandArg()):
 async def handle_draw_web(event: MessageEvent, args: Message = CommandArg()):
     error_prefix = "联网生图失败"
     content_list = await _parse_draw_input(draw_web_matcher, event, args, error_prefix)
-    if not extract_pure_text(content_list).strip():
-        await draw_web_matcher.finish("未检测到可用于搜索的文本内容。")
 
-    if plugin_config.image.provider == "google" and plugin_config.image.search_grounding:
+    if _use_grounding():
         await _draw_grounded_and_send(draw_web_matcher, event, content_list, error_prefix)
         return
+
+    if not extract_pure_text(content_list).strip():
+        await draw_web_matcher.finish("未检测到可用于搜索的文本内容。")
 
     await draw_web_matcher.send("正在搜索资料...")
     try:

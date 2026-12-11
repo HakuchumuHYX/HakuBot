@@ -44,8 +44,8 @@ class ImageConfig(ConfigModel):
     size: str | None
     # 只对 google 有效：画幅比例，如 1:1、16:9、9:16；留空则由模型自选
     aspect_ratio: str | None
-    # 只对 google 有效：生图联网是否走模型自带的 Google Search grounding。
-    # 关掉就回退到自建流水线（搜资料 → 挑参考图 → 生成）
+    # 只对 google 有效：生图是否走模型自带的 Google Search grounding，生图和生图联网共用。
+    # 关掉后生图不再联网，生图联网回退到自建流水线（搜资料 → 挑参考图 → 生成）
     search_grounding: bool = True
     quality: str | None  # standard, hd, medium；方舟和 google 没有这个参数，填 null
     # 上游私有参数原样透传：openai/ark 放请求体顶层，google 合并进 generationConfig。
