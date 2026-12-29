@@ -49,25 +49,40 @@ class DataManager:
         self._notified = {
             kind: scheduler_state.get(f"notified_{kind}", {}) for kind in NOTIFIED_KINDS
         }
+        self._last_auto_sub_at: str = scheduler_state.get("last_auto_sub_at", "")
 
-    def _save(self, *, groups=None, subscriptions=None, notified=None) -> None:
+    def _save(
+        self,
+        *,
+        groups=None,
+        subscriptions=None,
+        notified=None,
+        last_auto_sub_at=None,
+    ) -> None:
         groups = self._groups if groups is None else groups
         subscriptions = (
             self._global_subscriptions if subscriptions is None else subscriptions
         )
         notified = self._notified if notified is None else notified
+        last_auto_sub_at = (
+            self._last_auto_sub_at if last_auto_sub_at is None else last_auto_sub_at
+        )
         # 只有写入成功才发布内存状态；失败交给调用方报告。
         atomic_write_json(
             self._data_file,
             {
                 "groups": [asdict(g) for g in groups.values()],
                 "global_subscriptions": [asdict(s) for s in subscriptions],
-                "scheduler_state": {f"notified_{k}": v for k, v in notified.items()},
+                "scheduler_state": {
+                    **{f"notified_{k}": v for k, v in notified.items()},
+                    "last_auto_sub_at": last_auto_sub_at,
+                },
             },
         )
         self._groups = groups
         self._global_subscriptions = subscriptions
         self._notified = notified
+        self._last_auto_sub_at = last_auto_sub_at
 
     def is_enabled(self, group_id: int) -> bool:
         group = self._groups.get(group_id)
@@ -156,6 +171,9 @@ class DataManager:
     def is_notified(self, kind: NotifiedKind, item_id: str) -> bool:
         return item_id in self._notified[kind]
 
+    def get_notified_at(self, kind: NotifiedKind, item_id: str) -> str | None:
+        return self._notified[kind].get(item_id)
+
     def mark_notified(self, kind: NotifiedKind, item_id: str) -> None:
         self._save(
             notified={
@@ -163,6 +181,12 @@ class DataManager:
                 kind: {**self._notified[kind], item_id: datetime.now().isoformat()},
             }
         )
+
+    def get_last_auto_sub_at(self) -> str:
+        return self._last_auto_sub_at
+
+    def mark_auto_sub_done(self) -> None:
+        self._save(last_auto_sub_at=datetime.now().isoformat())
 
     def cleanup_notified_state(self, ttl_days: int) -> int:
         cutoff = datetime.now() - timedelta(days=max(1, ttl_days))

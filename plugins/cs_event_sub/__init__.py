@@ -30,7 +30,7 @@ async def _delayed_init():
     await asyncio.sleep(10)
     try:
         if data_manager.has_enabled_groups():
-            await event_scheduler.auto_subscribe_big_events()
+            await event_scheduler.auto_subscribe_big_events_if_due()
         await event_scheduler.daily_maintenance()
     except Exception:
         logger.exception("[CS_SUB] 启动初始化未完成，后续周期检查继续处理")

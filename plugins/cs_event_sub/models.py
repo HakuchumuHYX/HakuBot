@@ -249,7 +249,7 @@ class EventMatchesPage:
 class EventCheckResult:
     """一轮检查里调度要用的信息。"""
 
-    next_minutes_hint: int | None = None  # 距最近一场开赛的分钟数，0 表示已到点
-    live_seen_at: datetime | None = None  # 本轮看到直播的时刻
+    is_active: bool = False  # 有直播、临近开赛/拖堂、或有已开赛未出结果的比赛
+    next_match_at: datetime | None = None  # 最近一场未开赛的开赛时间
     has_error: bool = False
     retry_at: float = 0  # 冷却结束的时间戳
