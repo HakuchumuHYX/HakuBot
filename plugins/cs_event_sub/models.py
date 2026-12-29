@@ -1,11 +1,28 @@
 """
-HLTV 数据模型（dataclasses）
+CS 赛事订阅公共数据模型（dataclasses）与异常
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+
+
+class FetchError(Exception):
+    def __init__(self, reason: str, *, source: str, retry_at: float = 0):
+        self.reason = reason
+        self.source = source
+        self.retry_at = retry_at
+        message = f"{source} 暂时无法访问（{reason}）"
+        if retry_at:
+            when = datetime.fromtimestamp(retry_at, timezone.utc).astimezone(
+                timezone(timedelta(hours=8))
+            )
+            message = (
+                f"{source} 已暂停访问（{reason}），"
+                f"下次允许尝试：{when:%m-%d %H:%M:%S}（北京时间）"
+            )
+        super().__init__(message)
 
 
 @dataclass

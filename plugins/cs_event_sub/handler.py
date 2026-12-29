@@ -1,4 +1,4 @@
-"""HLTV 比赛检查、订阅维护与推送执行。"""
+"""CS 赛事比赛检查、订阅维护与推送执行。"""
 
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from nonebot.adapters.onebot.v11 import Bot, Message, MessageSegment
 
 from utils.logging import get_exc_desc
 from utils.onebot.media import image_segment
-from plugins.hltv_sub.client import HLTVFetchError, hltv_client
-from plugins.hltv_sub.config import plugin_config
-from plugins.hltv_sub.data_manager import EventSubscription, data_manager
-from plugins.hltv_sub.models import (
+from plugins.cs_event_sub.providers import FetchError, provider_client
+from plugins.cs_event_sub.config import plugin_config
+from plugins.cs_event_sub.data_manager import EventSubscription, data_manager
+from plugins.cs_event_sub.models import (
     EventCheckResult,
     EventMatchesMeta,
     EventMatchesPage,
@@ -25,7 +25,7 @@ from plugins.hltv_sub.models import (
     MatchStats,
     ResultInfo,
 )
-from plugins.hltv_sub.render import render_mvp, render_reminder, render_stats
+from plugins.cs_event_sub.render import render_mvp, render_reminder, render_stats
 
 UPCOMING_WINDOW_HOURS = 72
 OVERDUE_THRESHOLD_MINUTES = 30
@@ -193,7 +193,7 @@ def build_completed_map_results(
     return candidates
 
 
-class HLTVHandler:
+class EventHandler:
     def __init__(self):
         self._tz = pytz.timezone(plugin_config.timezone)
         self._end_grace_days = plugin_config.auto_unsub_delay_days
@@ -222,35 +222,35 @@ class HLTVHandler:
         try:
             bot = get_bot()
         except ValueError:
-            logger.debug(f"[HLTV] 无法获取 Bot，跳过推送 (event={event_id})")
+            logger.debug(f"[CS_SUB] 无法获取 Bot，跳过推送 (event={event_id})")
             result.has_error = True
             return result
 
         try:
-            # 决赛已结束，后面没有比赛可查，只等 MVP。
-            if sub.mvp_status == "watching":
+            # 决赛已结束，后面没有比赛可查，只等 MVP（仅支持官方 MVP 的数据源）。
+            if sub.mvp_status == "watching" and provider_client.supports_event_mvp:
                 await self.check_event_mvp(bot, sub)
                 return result
 
             if event_id not in self._initialized_events:
                 await self.initialize_event_results_as_notified(event_id)
-            snapshot = await hltv_client.get_event_matches(event_id)
+            snapshot = await provider_client.get_event_matches(event_id)
             self._note_matches_availability(event_id, snapshot.meta)
             for match in self._due_reminders(snapshot, result):
                 await self.send_match_reminder(bot, sub, match)
             for completed_map in await self._completed_maps(sub, snapshot):
                 await self.send_completed_map_result(bot, event_id, completed_map)
-            results = await hltv_client.get_event_results(event_id, max_results=5)
+            results = await provider_client.get_event_results(event_id, max_results=5)
             for r in results:
                 if not data_manager.is_notified("results", r.id):
                     await self.send_match_result(bot, sub, r, check=result)
-        except HLTVFetchError as e:
+        except FetchError as e:
             result.retry_at = e.retry_at
             result.has_error = True
-            logger.debug(f"[HLTV] 本轮停止(event={event_id}): {e}")
+            logger.debug(f"[CS_SUB] 本轮停止(event={event_id}): {e}")
         except Exception as e:
             result.has_error = True
-            logger.exception(f"[HLTV] 检查失败(event={event_id}): {e}")
+            logger.exception(f"[CS_SUB] 检查失败(event={event_id}): {e}")
 
         return result
 
@@ -259,12 +259,12 @@ class HLTVHandler:
         if meta.is_unavailable and event_id not in self._unavailable_matches:
             self._unavailable_matches.add(event_id)
             logger.warning(
-                f"[HLTV] 赛事 {event_id} matches 页面不可用: "
+                f"[CS_SUB] 赛事 {event_id} matches 页面不可用: "
                 f"reason={meta.unavailable_reason}, final_url={meta.final_url}"
             )
         elif not meta.is_unavailable and event_id in self._unavailable_matches:
             self._unavailable_matches.discard(event_id)
-            logger.info(f"[HLTV] 赛事 {event_id} matches 页面恢复")
+            logger.info(f"[CS_SUB] 赛事 {event_id} matches 页面恢复")
 
     def _due_reminders(
         self, snapshot: EventMatchesPage, check: EventCheckResult
@@ -305,7 +305,7 @@ class HLTVHandler:
         ]
         for match in due:
             logger.debug(
-                f"[HLTV] 开赛提醒触发: match_id={match.id}, live={match.is_live}"
+                f"[CS_SUB] 开赛提醒触发: match_id={match.id}, live={match.is_live}"
             )
         return due
 
@@ -316,7 +316,7 @@ class HLTVHandler:
         for match in snapshot.matches:
             if not match.is_live or match.maps not in {"3", "5"}:
                 continue
-            stats = await hltv_client.get_match_stats(
+            stats = await provider_client.get_match_stats(
                 match.id,
                 team1=match.team1,
                 team2=match.team2,
@@ -333,7 +333,7 @@ class HLTVHandler:
 
     async def initialize_event_results_as_notified(self, event_id: str) -> None:
         """首次检查和订阅进行中赛事时调用：把当前已有结果先标记为已推送，避免推历史结果"""
-        results = await hltv_client.get_event_results(event_id, max_results=10)
+        results = await provider_client.get_event_results(event_id, max_results=10)
         self._mark_existing_results(event_id, results)
 
     def _mark_existing_results(self, event_id: str, results: list[ResultInfo]) -> None:
@@ -344,15 +344,15 @@ class HLTVHandler:
                 count += 1
         self._initialized_events.add(event_id)
         logger.debug(
-            f"[HLTV] 订阅初始化：已标记 {count} 条现有结果为已推送 (event {event_id})"
+            f"[CS_SUB] 订阅初始化：已标记 {count} 条现有结果为已推送 (event {event_id})"
         )
 
     async def _try_refresh_subscription_meta(self, event_id: str) -> bool:
         """尝试补全 UNKNOWN 赛事元信息（start/end/title）"""
         try:
-            info = await hltv_client.get_event_info(event_id)
+            info = await provider_client.get_event_info(event_id)
         except Exception as e:
-            logger.warning(f"[HLTV] 补全赛事元信息失败(event={event_id}): {e}")
+            logger.warning(f"[CS_SUB] 补全赛事元信息失败(event={event_id}): {e}")
             return False
         data_manager.update_subscription_meta(
             event_id,
@@ -366,7 +366,7 @@ class HLTVHandler:
         """清过期去重；已结束的赛事补发漏掉的赛果，全部发完后退订。由调度器在轮次锁里调用。"""
         cleaned = data_manager.cleanup_notified_state(plugin_config.notified_ttl_days)
         if cleaned:
-            logger.info(f"[HLTV] 已清理 {cleaned} 条过期去重记录")
+            logger.info(f"[CS_SUB] 已清理 {cleaned} 条过期去重记录")
         if not data_manager.has_enabled_groups():
             return
 
@@ -385,18 +385,18 @@ class HLTVHandler:
                     )
                 if state != "ENDED":
                     if state == "UNKNOWN":
-                        logger.warning(f"[HLTV] 赛事 {event_id} 日期仍无效，保留订阅")
+                        logger.warning(f"[CS_SUB] 赛事 {event_id} 日期仍无效，保留订阅")
                     continue
 
                 bot = get_bot()
-                results = await hltv_client.get_event_results(
+                results = await provider_client.get_event_results(
                     event_id,
                     max_results=10,
                     force_refresh=True,
                 )
                 # 未识别到结果不能证明已发完；保留订阅待下次维护。
                 if not results:
-                    logger.info(f"[HLTV] 延后退订 {event_id}：没有可确认的赛果")
+                    logger.info(f"[CS_SUB] 延后退订 {event_id}：没有可确认的赛果")
                     continue
                 # 首次成功读取仍按启动策略视为历史，复用本次响应。
                 if event_id not in self._initialized_events:
@@ -406,24 +406,24 @@ class HLTVHandler:
                         await self.send_match_result(bot, sub, result)
                 if all(data_manager.is_notified("results", r.id) for r in results):
                     if data_manager.unsubscribe_event(event_id):
-                        logger.info(f"[HLTV] 已自动退订 {event_id} {sub.event_title}")
-            except HLTVFetchError as e:
-                logger.info(f"[HLTV] 延后维护赛事 {event_id}：{e}")
+                        logger.info(f"[CS_SUB] 已自动退订 {event_id} {sub.event_title}")
+            except FetchError as e:
+                logger.info(f"[CS_SUB] 延后维护赛事 {event_id}：{e}")
                 break
             except Exception as e:
-                logger.exception(f"[HLTV] 维护赛事 {event_id} 失败，保留订阅：{e}")
+                logger.exception(f"[CS_SUB] 维护赛事 {event_id} 失败，保留订阅：{e}")
 
     async def auto_subscribe_big_events(self) -> list[str]:
         """抓取 /events，订阅尚未订阅的 big events。"""
         if not data_manager.has_enabled_groups():
             return []
         try:
-            events = await hltv_client.get_big_events()
-        except HLTVFetchError as e:
-            logger.info(f"[HLTV] 自动订阅跳过: {e}")
+            events = await provider_client.get_big_events()
+        except FetchError as e:
+            logger.info(f"[CS_SUB] 自动订阅跳过: {e}")
             return []
         except Exception as e:
-            logger.exception(f"[HLTV] 自动订阅失败: {e}")
+            logger.exception(f"[CS_SUB] 自动订阅失败: {e}")
             return []
 
         added = [
@@ -439,7 +439,7 @@ class HLTVHandler:
             )
         ]
         logger.info(
-            "[HLTV] 自动订阅完成: " + (", ".join(added) if added else "无新赛事")
+            "[CS_SUB] 自动订阅完成: " + (", ".join(added) if added else "无新赛事")
         )
         return added
 
@@ -455,20 +455,20 @@ class HLTVHandler:
             try:
                 await bot.send_group_msg(group_id=group_id, message=message)
                 sent = True
-                logger.info(f"[HLTV] 已发送{desc}到群 {group_id}")
+                logger.info(f"[CS_SUB] 已发送{desc}到群 {group_id}")
             except Exception as e:
                 logger.warning(
-                    f"[HLTV] 发送{desc}到群 {group_id} 失败: {get_exc_desc(e)}"
+                    f"[CS_SUB] 发送{desc}到群 {group_id} 失败: {get_exc_desc(e)}"
                 )
         if not sent:
-            logger.info(f"[HLTV] {desc}没有发送成功，不标记为已推送，下轮将重试")
+            logger.info(f"[CS_SUB] {desc}没有发送成功，不标记为已推送，下轮将重试")
         return sent
 
     async def send_match_reminder(
         self, bot: Bot, sub: EventSubscription, match: MatchInfo
     ) -> None:
         # 队标（matches 页的只有 50px）、赛段、决赛/季军赛、VRS forecast 都按 match 页的来；开赛后查单图结果会命中同一份缓存。
-        stats = await hltv_client.get_match_stats(
+        stats = await provider_client.get_match_stats(
             match.id,
             team1=match.team1,
             team2=match.team2,
@@ -479,7 +479,7 @@ class HLTVHandler:
         try:
             msg = image_segment(await render_reminder(match, stats, sub.event_title))
         except Exception as e:
-            logger.exception(f"[HLTV] 渲染比赛提醒 {match.id} 失败，下轮将重试: {e}")
+            logger.exception(f"[CS_SUB] 渲染比赛提醒 {match.id} 失败，下轮将重试: {e}")
             return
         if await self._broadcast(
             bot, sub.event_id, msg, f"比赛提醒 {match.team1} vs {match.team2}"
@@ -496,7 +496,7 @@ class HLTVHandler:
     ) -> None:
         # 一场出错只跳过这一场；暂停访问要往上抛，停掉本轮
         try:
-            stats = await hltv_client.get_match_stats(
+            stats = await provider_client.get_match_stats(
                 result.id,
                 team1=result.team1,
                 team2=result.team2,
@@ -504,7 +504,7 @@ class HLTVHandler:
             )
             if block_reason := get_result_stats_push_block_reason(result, stats):
                 logger.info(
-                    f"[HLTV] match {result.id} stats 未准备好：{block_reason}，跳过本次推送等待下次轮询"
+                    f"[CS_SUB] match {result.id} stats 未准备好：{block_reason}，跳过本次推送等待下次轮询"
                 )
                 return
             score_line = (
@@ -513,12 +513,12 @@ class HLTVHandler:
             msg = MessageSegment.text(
                 f"🏁 比赛已结束\n{score_line}\n\n"
             ) + image_segment(await render_stats(stats))
-        except HLTVFetchError:
+        except FetchError:
             raise
         except Exception as e:
             if check is not None:
                 check.has_error = True
-            logger.exception(f"[HLTV] 处理比赛结果 {result.id} 失败: {e}")
+            logger.exception(f"[CS_SUB] 处理比赛结果 {result.id} 失败: {e}")
             return
 
         desc = f"比赛结果 {result.team1} vs {result.team2}"
@@ -526,19 +526,24 @@ class HLTVHandler:
             return
         data_manager.mark_notified("results", result.id)
         current = data_manager.get_subscription(sub.event_id)
-        if stats.is_grand_final and current is not None and not current.mvp_status:
+        if (
+            provider_client.supports_event_mvp
+            and stats.is_grand_final
+            and current is not None
+            and not current.mvp_status
+        ):
             data_manager.set_mvp_status(sub.event_id, "watching")
-            logger.info(f"[HLTV] 决赛已推送，开始等待 MVP (event={sub.event_id})")
+            logger.info(f"[CS_SUB] 决赛已推送，开始等待 MVP (event={sub.event_id})")
 
     async def check_event_mvp(self, bot: Bot, sub: EventSubscription) -> None:
         watched = datetime.now() - datetime.fromisoformat(sub.mvp_watch_since)
         if watched > timedelta(hours=MVP_WATCH_HOURS):
             data_manager.set_mvp_status(sub.event_id, "expired")
             logger.info(
-                f"[HLTV] 决赛后 {MVP_WATCH_HOURS} 小时未见 MVP，停止等待 (event={sub.event_id})"
+                f"[CS_SUB] 决赛后 {MVP_WATCH_HOURS} 小时未见 MVP，停止等待 (event={sub.event_id})"
             )
             return
-        info = await hltv_client.get_event_info(
+        info = await provider_client.get_event_info(
             sub.event_id, sub.event_title, max_age=120
         )
         if info.mvp is not None:
@@ -551,7 +556,7 @@ class HLTVHandler:
             img = await render_mvp(sub.event_title, mvp)
         except Exception as e:
             logger.exception(
-                f"[HLTV] 渲染赛事 MVP {sub.event_id} 失败，下轮将重试: {e}"
+                f"[CS_SUB] 渲染赛事 MVP {sub.event_id} 失败，下轮将重试: {e}"
             )
             return
         msg = MessageSegment.text(
@@ -570,7 +575,7 @@ class HLTVHandler:
             img = await render_stats(completed.single_map_stats)
         except Exception as e:
             logger.exception(
-                f"[HLTV] 渲染单图结果 {completed.notification_id} 失败: {e}"
+                f"[CS_SUB] 渲染单图结果 {completed.notification_id} 失败: {e}"
             )
             return
         msg = MessageSegment.text(
@@ -581,4 +586,4 @@ class HLTVHandler:
             data_manager.mark_notified("map_results", completed.notification_id)
 
 
-hltv_handler = HLTVHandler()
+event_handler = EventHandler()

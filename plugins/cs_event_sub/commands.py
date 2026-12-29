@@ -1,4 +1,4 @@
-"""HLTV 群命令与回复。"""
+"""CS 赛事群命令与回复。"""
 
 from __future__ import annotations
 
@@ -21,17 +21,17 @@ from nonebot.rule import Rule
 
 from utils.onebot.media import image_segment
 from utils.onebot.rules import command_boundary
-from plugins.hltv_sub.client import HLTVFetchError, hltv_client
-from plugins.hltv_sub.config import plugin_config
-from plugins.hltv_sub.data_manager import EventSubscription, data_manager
-from plugins.hltv_sub.handler import hltv_handler
-from plugins.hltv_sub.render import (
+from plugins.cs_event_sub.providers import FetchError, provider_client
+from plugins.cs_event_sub.config import PROVIDER_LABELS, plugin_config
+from plugins.cs_event_sub.data_manager import EventSubscription, data_manager
+from plugins.cs_event_sub.handler import event_handler
+from plugins.cs_event_sub.render import (
     render_events,
     render_matches,
     render_results,
     render_stats,
 )
-from plugins.hltv_sub.scheduler import hltv_scheduler
+from plugins.cs_event_sub.scheduler import event_scheduler
 
 NO_ACTIVE_HINT = "当前没有进行中的订阅赛事\n使用 我的订阅 查看已订阅赛事的日期"
 # 列表命令接受周期检查留下的 10 分钟内页面，避免每次查询都排队现抓。
@@ -50,12 +50,13 @@ async def _fetch(matcher: type[Matcher], what: str, coro):
     """抓取失败时直接结束命令：暂停访问回原因，其他错误记日志回一句。"""
     try:
         return await coro
-    except HLTVFetchError as e:
+    except FetchError as e:
         logger.warning(f"获取{what}失败: {e}")
         await matcher.finish(str(e))
     except Exception as e:
         logger.exception(f"获取{what}失败: {e}")
-        await matcher.finish(f"获取{what}失败，HLTV 可能暂时无法访问")
+        provider_name = PROVIDER_LABELS[plugin_config.provider]
+        await matcher.finish(f"获取{what}失败，{provider_name} 可能暂时无法访问")
 
 
 def _by_event_id(subscriptions: list[EventSubscription]) -> list[EventSubscription]:
@@ -86,7 +87,7 @@ event_list = on_command(
 @event_list.handle()
 async def handle_event_list():
     await event_list.send("正在获取赛事列表，请稍候...")
-    events = await _fetch(event_list, "赛事列表", hltv_client.get_big_events())
+    events = await _fetch(event_list, "赛事列表", provider_client.get_big_events())
     ongoing = [e for e in events if e.is_ongoing]
     upcoming = [e for e in events if not e.is_ongoing]
     await event_list.finish(image_segment(await render_events(ongoing, upcoming)))
@@ -113,14 +114,14 @@ async def handle_event_subscribe(args: Message = CommandArg()):
 
     await event_subscribe.send("正在获取赛事信息...")
     try:
-        events = await hltv_client.get_big_events()
+        events = await provider_client.get_big_events()
         event_info = next((e for e in events if e.id == event_id), None)
         if event_info is None:
-            event_info = await hltv_client.get_event_info(event_id)
+            event_info = await provider_client.get_event_info(event_id)
         # 在写入订阅前完成网络操作，避免失败后留下半完成订阅。
         if event_info.is_ongoing:
-            await hltv_handler.initialize_event_results_as_notified(event_id)
-    except HLTVFetchError as e:
+            await event_handler.initialize_event_results_as_notified(event_id)
+    except FetchError as e:
         logger.warning(f"订阅赛事 {event_id} 失败: {e}")
         await event_subscribe.finish(f"订阅未完成：{e}")
     except ValueError as e:
@@ -128,7 +129,8 @@ async def handle_event_subscribe(args: Message = CommandArg()):
         await event_subscribe.finish(f"无法获取赛事 #{event_id} 的信息，未创建订阅")
     except Exception as e:
         logger.exception(f"订阅赛事失败: {e}")
-        await event_subscribe.finish("订阅失败，HLTV 可能暂时无法访问")
+        provider_name = PROVIDER_LABELS[plugin_config.provider]
+        await event_subscribe.finish(f"订阅失败，{provider_name} 可能暂时无法访问")
 
     try:
         created = data_manager.subscribe_event(
@@ -145,7 +147,7 @@ async def handle_event_subscribe(args: Message = CommandArg()):
     if not created:
         await event_subscribe.finish(f"已经订阅了赛事 #{event_id}")
 
-    hltv_scheduler.sync_events()
+    event_scheduler.sync_events()
     await event_subscribe.finish(f"✅ 成功订阅赛事：{event_info.title}")
 
 
@@ -173,7 +175,7 @@ async def handle_event_unsubscribe(args: Message = CommandArg()):
         await event_unsubscribe.finish("取消订阅未完成：保存数据失败")
     if not removed:
         await event_unsubscribe.finish(f"未订阅赛事 #{event_id}")
-    hltv_scheduler.sync_events()
+    event_scheduler.sync_events()
     await event_unsubscribe.finish(f"✅ 已取消订阅赛事 #{event_id}")
 
 
@@ -217,7 +219,7 @@ matches_list = on_command(
 @matches_list.handle()
 async def handle_matches_list():
     subscriptions = [
-        sub for sub in hltv_handler.active_subscriptions() if _may_have_matches(sub)
+        sub for sub in event_handler.active_subscriptions() if _may_have_matches(sub)
     ]
     if not subscriptions:
         await matches_list.finish(NO_ACTIVE_HINT)
@@ -227,7 +229,7 @@ async def handle_matches_list():
     async def collect():
         pages = {}
         for sub in _by_event_id(subscriptions):
-            page = await hltv_client.get_event_matches(
+            page = await provider_client.get_event_matches(
                 sub.event_id,
                 include_partial_tbd=True,
                 max_age=LIST_MAX_AGE_SECONDS,
@@ -260,7 +262,7 @@ results_list = on_command(
 
 @results_list.handle()
 async def handle_results_list():
-    subscriptions = hltv_handler.active_subscriptions()
+    subscriptions = event_handler.active_subscriptions()
     if not subscriptions:
         await results_list.finish(NO_ACTIVE_HINT)
 
@@ -269,7 +271,7 @@ async def handle_results_list():
     async def collect():
         pages = {}
         for sub in _by_event_id(subscriptions):
-            results = await hltv_client.get_event_results(
+            results = await provider_client.get_event_results(
                 sub.event_id,
                 max_age=LIST_MAX_AGE_SECONDS,
             )
@@ -293,10 +295,10 @@ async def handle_stats(args: Message = CommandArg()):
     if match_id:
         await stats_cmd.send(f"正在获取比赛 #{match_id} 的数据...")
         stats = await _fetch(
-            stats_cmd, "比赛数据", hltv_client.get_match_stats(match_id)
+            stats_cmd, "比赛数据", provider_client.get_match_stats(match_id)
         )
     else:
-        subscriptions = hltv_handler.active_subscriptions()
+        subscriptions = event_handler.active_subscriptions()
         if not subscriptions:
             await stats_cmd.finish(
                 f"{NO_ACTIVE_HINT}\n或提供比赛ID，例如：stats 2370931"
@@ -305,7 +307,7 @@ async def handle_stats(args: Message = CommandArg()):
 
         async def latest():
             for sub in subscriptions:
-                if stats := await hltv_client.get_latest_result_with_stats(
+                if stats := await provider_client.get_latest_result_with_stats(
                     sub.event_id, sub.event_title
                 ):
                     return stats
@@ -338,7 +340,7 @@ async def handle_hltv_toggle(event: GroupMessageEvent):
     except OSError:
         logger.exception("HLTV 群开关保存失败")
         await hltv_toggle.finish("修改未完成：保存数据失败")
-    hltv_scheduler.sync_events(wake=enabled)
+    event_scheduler.sync_events(wake=enabled)
     await hltv_toggle.finish(
         "✅ HLTV 订阅功能已开启" if enabled else "❌ HLTV 订阅功能已关闭"
     )

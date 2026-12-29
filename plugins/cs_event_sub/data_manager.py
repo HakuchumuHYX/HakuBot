@@ -1,4 +1,4 @@
-"""HLTV 全局订阅、群开关和推送去重。"""
+"""CS 赛事全局订阅、群开关和推送去重。"""
 
 from __future__ import annotations
 
@@ -33,10 +33,10 @@ NOTIFIED_KINDS: tuple[NotifiedKind, ...] = ("starts", "results", "map_results")
 
 class DataManager:
     def __init__(self):
-        self._data_file = PluginPaths("hltv_sub").data / "subscriptions.json"
+        self._data_file = PluginPaths("cs_event_sub").data / "subscriptions.json"
         state = load_json(self._data_file, missing_ok=True, default={})
         if not state.success:
-            raise ValueError("HLTV 订阅数据无法读取") from state.error
+            raise ValueError("CS 赛事订阅数据无法读取") from state.error
         self._groups = {
             item["group_id"]: GroupData(**item) for item in state.data.get("groups", [])
         }

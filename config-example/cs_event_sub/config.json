@@ -1,4 +1,5 @@
 {
+    "provider": "hltv",
     "flaresolverr_timeout_seconds": 60,
     "request_interval_seconds": 0.0,
     "block_cooldown_seconds": 600,

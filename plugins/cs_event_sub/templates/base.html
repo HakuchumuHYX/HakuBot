@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>{% block title %}HLTV{% endblock %}</title>
+    <title>{% block title %}CS Event{% endblock %}</title>
     <style>
         {{ font_css | safe }}
 
@@ -244,7 +244,7 @@
     <div class="footer">
         <div class="watermark">{{ watermark_text }}</div>
         <div class="source">
-            <div>数据来源 HLTV.org</div>
+            <div>数据源：{{ data_source }}</div>
             <div>生成于 <span class="num">{{ timestamp }}</span></div>
         </div>
     </div>

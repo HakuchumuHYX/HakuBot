@@ -1,13 +1,25 @@
-"""HLTV 订阅插件配置"""
+"""CS 赛事订阅插件配置"""
+
+from typing import Literal
 
 from pydantic import Field
 
 from core.settings import ConfigModel, load_config
 
+DATA_SOURCE_LABELS: dict[str, str] = {
+    "hltv": "HLTV.org",
+    "5eplay": "5EPlay",
+}
+PROVIDER_LABELS: dict[str, str] = {
+    "hltv": "HLTV",
+    "5eplay": "5EPlay",
+}
+
 
 class Config(ConfigModel):
-    """HLTV 订阅插件配置"""
+    """CS 赛事订阅插件配置"""
 
+    provider: Literal["hltv", "5eplay"]
     flaresolverr_timeout_seconds: int = Field(gt=0)
     # 请求本就由锁串行，0 表示上一个返回就发下一个；若频繁被 Cloudflare 拦截进入冷却，再调回几秒。
     request_interval_seconds: float = Field(ge=0)
@@ -25,4 +37,4 @@ class Config(ConfigModel):
     watermark_text: str  # 自定义水印文本，支持换行
 
 
-plugin_config = load_config("hltv_sub", Config)
+plugin_config = load_config("cs_event_sub", Config)

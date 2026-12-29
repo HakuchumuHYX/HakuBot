@@ -1,4 +1,4 @@
-"""HLTV 图片渲染模块"""
+"""CS 赛事图片渲染模块"""
 
 import re
 from pathlib import Path
@@ -10,8 +10,8 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from utils.rendering.engine import render_template
 
-from plugins.hltv_sub.config import plugin_config
-from plugins.hltv_sub.models import (
+from plugins.cs_event_sub.config import DATA_SOURCE_LABELS, plugin_config
+from plugins.cs_event_sub.models import (
     EventInfo,
     EventMvp,
     MatchInfo,
@@ -34,6 +34,7 @@ async def _render(template_name: str, context: dict, width: int) -> bytes:
         **context,
         "timestamp": datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S"),
         "watermark_text": plugin_config.watermark_text,
+        "data_source": DATA_SOURCE_LABELS[plugin_config.provider],
     }
     try:
         return await render_template(
@@ -45,7 +46,7 @@ async def _render(template_name: str, context: dict, width: int) -> bytes:
             **context,
         )
     except PlaywrightTimeoutError:
-        logger.warning(f"[HLTV] {template_name} 远程图片加载超时，改为渲染无图版本")
+        logger.warning(f"[CS_SUB] {template_name} 远程图片加载超时，改为渲染无图版本")
         return await render_template(
             TEMPLATE_DIR, template_name, width=width, show_images=False, **context
         )

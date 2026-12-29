@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import pytz
@@ -21,25 +19,24 @@ from utils.network.flaresolverr import (
 )
 from utils.paths import PluginPaths
 
-from plugins.hltv_sub.config import plugin_config
-from plugins.hltv_sub.models import EventInfo, EventMatchesPage, MatchStats, ResultInfo
-from plugins.hltv_sub.parsers.events import parse_big_events, parse_event_info
-from plugins.hltv_sub.parsers.matches import parse_event_matches_page
-from plugins.hltv_sub.parsers.results import parse_event_results
-from plugins.hltv_sub.parsers.stats import parse_match_stats
-
-
-class HLTVFetchError(Exception):
-    def __init__(self, reason: str, *, retry_at: float = 0):
-        self.reason = reason
-        self.retry_at = retry_at
-        message = f"HLTV 暂时无法访问（{reason}）"
-        if retry_at:
-            when = datetime.fromtimestamp(retry_at, timezone.utc).astimezone(
-                timezone(timedelta(hours=8))
-            )
-            message = f"HLTV 已暂停访问（{reason}），下次允许尝试：{when:%m-%d %H:%M:%S}（北京时间）"
-        super().__init__(message)
+from plugins.cs_event_sub.config import plugin_config
+from plugins.cs_event_sub.models import (
+    EventInfo,
+    EventMatchesPage,
+    FetchError,
+    MatchStats,
+    ResultInfo,
+)
+from plugins.cs_event_sub.providers.common import TTLCache
+from plugins.cs_event_sub.providers.hltv.parsers.events import (
+    parse_big_events,
+    parse_event_info,
+)
+from plugins.cs_event_sub.providers.hltv.parsers.matches import (
+    parse_event_matches_page,
+)
+from plugins.cs_event_sub.providers.hltv.parsers.results import parse_event_results
+from plugins.cs_event_sub.providers.hltv.parsers.stats import parse_match_stats
 
 
 @dataclass
@@ -50,6 +47,7 @@ class FetchResult:
 
 class HLTVClient:
     BASE_URL = "https://www.hltv.org"
+    supports_event_mvp = True
 
     def __init__(self) -> None:
         self._tz = pytz.timezone(plugin_config.timezone)
@@ -57,12 +55,12 @@ class HLTVClient:
         self._interval = plugin_config.request_interval_seconds
         self._cooldown = plugin_config.block_cooldown_seconds
         self._max_cooldown = plugin_config.block_cooldown_max_seconds
-        self._state_path = PluginPaths("hltv_sub").data / "http_state.json"
+        self._state_path = PluginPaths("cs_event_sub").data / "http_state.json"
         self._lock = asyncio.Lock()
         self._last_request = 0.0
         self._request_count = 0
         # 记抓取时刻而非过期时刻：同一页面，后台检查要新鲜的，群命令可以接受旧一点的。
-        self._cache: OrderedDict[str, tuple[float, FetchResult]] = OrderedDict()
+        self._cache: TTLCache[FetchResult] = TTLCache()
         self._inflight: dict[str, asyncio.Task] = {}
         self._probe: asyncio.Task | None = None
         self._closed = False
@@ -195,17 +193,17 @@ class HLTVClient:
 
     def _check_pause(self) -> None:
         if time.time() < self._blocked_until:
-            raise HLTVFetchError("访问冷却中", retry_at=self._blocked_until)
+            raise FetchError("访问冷却中", retry_at=self._blocked_until, source="HLTV")
         if self._probe is not None and self._probe is not asyncio.current_task():
-            raise HLTVFetchError("恢复探测中")
+            raise FetchError("恢复探测中", source="HLTV")
 
-    def _pause(self, reason: str) -> HLTVFetchError:
+    def _pause(self, reason: str) -> FetchError:
         self._blocks += 1
         delay = min(self._cooldown * 2 ** min(self._blocks - 1, 20), self._max_cooldown)
         self._blocked_until = time.time() + delay
         self._save_state()
         logger.warning(f"[HLTV] 暂停访问 reason={reason} seconds={delay}")
-        return HLTVFetchError(reason, retry_at=self._blocked_until)
+        return FetchError(reason, retry_at=self._blocked_until, source="HLTV")
 
     async def close(self) -> None:
         self._closed = True
@@ -224,12 +222,10 @@ class HLTVClient:
         force_refresh: bool = False,
     ) -> FetchResult:
         if self._closed:
-            raise HLTVFetchError("客户端已关闭")
-        cached = self._cache.get(cache_key)
-        if not force_refresh and cached and time.monotonic() - cached[0] < ttl:
-            self._cache.move_to_end(cache_key)
+            raise FetchError("客户端已关闭", source="HLTV")
+        if not force_refresh and (cached := self._cache.get(cache_key, ttl)) is not None:
             logger.debug(f"[HLTV] cache_hit page={cache_key}")
-            return cached[1]
+            return cached
         task = self._inflight.get(cache_key)
         if task is not None:
             return await asyncio.shield(task)
@@ -254,17 +250,14 @@ class HLTVClient:
             self._check_pause()
             try:
                 result = await self._request(url, key)
-            except HLTVFetchError as exc:
+            except FetchError as exc:
                 raise self._pause(exc.reason) from None
             if self._blocked_until:
                 self._blocks = 0
                 self._blocked_until = 0
                 self._save_state()
                 logger.info("[HLTV] 恢复访问")
-            self._cache[key] = (time.monotonic(), result)
-            self._cache.move_to_end(key)
-            while len(self._cache) > 256:
-                self._cache.popitem(last=False)
+            self._cache.set(key, result)
             return result
 
     @staticmethod
@@ -329,12 +322,9 @@ class HLTVClient:
                 validate=self._validate_page,
             )
         except FlareSolverrError as exc:
-            raise HLTVFetchError(exc.reason) from None
+            raise FetchError(exc.reason, source="HLTV") from None
         logger.debug(
             f"[HLTV] response page={key} "
             f"elapsed={time.monotonic() - self._last_request:.2f}s"
         )
         return FetchResult(text=solution.html, final_url=solution.url)
-
-
-hltv_client = HLTVClient()

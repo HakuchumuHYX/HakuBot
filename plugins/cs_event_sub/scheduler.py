@@ -13,12 +13,12 @@ from nonebot import logger, require
 require("nonebot_plugin_apscheduler")
 from nonebot_plugin_apscheduler import scheduler
 
-from plugins.hltv_sub.config import plugin_config
-from plugins.hltv_sub.data_manager import data_manager
-from plugins.hltv_sub.handler import (
+from plugins.cs_event_sub.config import plugin_config
+from plugins.cs_event_sub.data_manager import data_manager
+from plugins.cs_event_sub.handler import (
     UPCOMING_WINDOW_HOURS,
+    event_handler,
     get_event_state,
-    hltv_handler,
 )
 
 DEFAULT_INTERVAL_MINUTES = 3
@@ -32,7 +32,7 @@ class _Schedule:
     last_live_seen_at: datetime | None = None
 
 
-class HLTVScheduler:
+class EventScheduler:
     def __init__(self):
         self._tz = pytz.timezone(plugin_config.timezone)
         self._end_grace_days = max(0, plugin_config.auto_unsub_delay_days)
@@ -47,7 +47,7 @@ class HLTVScheduler:
             self.check_due_events,
             "interval",
             minutes=1,
-            id="hltv_check_due",
+            id="cs_event_sub_check_due",
             replace_existing=True,
             # 第二拍要能进来，由 check_due_events 自己判断跳过，否则 apscheduler 每次记 WARNING
             max_instances=2,
@@ -58,7 +58,7 @@ class HLTVScheduler:
             "cron",
             hour=4,
             minute=30,
-            id="hltv_daily_maintenance",
+            id="cs_event_sub_daily_maintenance",
             replace_existing=True,
             max_instances=1,
             coalesce=True,
@@ -67,12 +67,12 @@ class HLTVScheduler:
             self.auto_subscribe_big_events,
             "interval",
             days=plugin_config.auto_sub_interval_days,
-            id="hltv_auto_subscribe",
+            id="cs_event_sub_auto_subscribe",
             replace_existing=True,
             max_instances=1,
             coalesce=True,
         )
-        logger.info("[HLTV] 周期检查、每日维护和自动订阅任务已启动")
+        logger.info("[CS_SUB] 周期检查、每日维护和自动订阅任务已启动")
 
     def sync_events(self, *, wake: bool = False) -> None:
         subscribed = data_manager.get_all_subscribed_event_ids()
@@ -84,13 +84,13 @@ class HLTVScheduler:
                 self._events[event_id] = _Schedule(now)
             elif wake:
                 self._events[event_id].next_check_at = now
-        hltv_handler.cleanup_unsubscribed()
+        event_handler.cleanup_unsubscribed()
 
     async def check_due_events(self) -> None:
         # 所有页面排队走同一个 FlareSolverr，大赛期间一轮常超过 1 分钟；
         # 跳过这一拍不会漏检，没轮到的赛事下一拍按 next_check_at 照样查。
         if self._round_lock.locked():
-            logger.debug("[HLTV] 上一轮检查还没结束，跳过本拍")
+            logger.debug("[CS_SUB] 上一轮检查还没结束，跳过本拍")
             return
         async with self._round_lock:
             await self._check_due_events()
@@ -130,10 +130,10 @@ class HLTVScheduler:
         if state not in ("ONGOING", "UPCOMING"):
             schedule.next_check_at = now + timedelta(days=1)
             if state == "UNKNOWN":
-                logger.warning(f"[HLTV] 赛事 {event_id} 日期无效，等待维护补全")
+                logger.warning(f"[CS_SUB] 赛事 {event_id} 日期无效，等待维护补全")
             return
 
-        result = await hltv_handler.run_check_for_event(sub)
+        result = await event_handler.run_check_for_event(sub)
         sub = data_manager.get_subscription(event_id)
         if sub is None:
             self.sync_events()
@@ -170,22 +170,22 @@ class HLTVScheduler:
                 datetime.fromtimestamp(result.retry_at, self._tz),
             )
         logger.debug(
-            f"[HLTV] 赛事 {event_id} 下次检查：{schedule.next_check_at.isoformat()}"
+            f"[CS_SUB] 赛事 {event_id} 下次检查：{schedule.next_check_at.isoformat()}"
         )
 
     async def daily_maintenance(self) -> None:
         # 和周期检查共用轮次锁：维护要等这一轮跑完，维护期间的检查拍直接跳过
         async with self._round_lock:
             try:
-                await hltv_handler.daily_maintenance()
+                await event_handler.daily_maintenance()
             finally:
                 self.sync_events(wake=True)
 
     async def auto_subscribe_big_events(self) -> list[str]:
         try:
-            return await hltv_handler.auto_subscribe_big_events()
+            return await event_handler.auto_subscribe_big_events()
         finally:
             self.sync_events()
 
 
-hltv_scheduler = HLTVScheduler()
+event_scheduler = EventScheduler()

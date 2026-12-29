@@ -9,8 +9,8 @@ import re
 from bs4 import BeautifulSoup
 from nonebot import logger
 
-from plugins.hltv_sub.models import ResultInfo
-from plugins.hltv_sub.parsers.common import (
+from plugins.cs_event_sub.models import ResultInfo
+from plugins.cs_event_sub.providers.hltv.parsers.common import (
     extract_id_from_url,
     format_date,
     pick_logo,

@@ -9,7 +9,7 @@ import re
 from bs4 import BeautifulSoup, Tag
 from nonebot import logger
 
-from plugins.hltv_sub.models import (
+from plugins.cs_event_sub.models import (
     HalfScore,
     InviteChance,
     MapStats,
@@ -19,7 +19,7 @@ from plugins.hltv_sub.models import (
     VrsForecast,
     VrsInvite,
 )
-from plugins.hltv_sub.parsers.common import (
+from plugins.cs_event_sub.providers.hltv.parsers.common import (
     absolute_url,
     extract_id_from_url,
     flag_of,

@@ -5,13 +5,13 @@ HLTV events 页面解析
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
 
 from bs4 import BeautifulSoup
 from nonebot import logger
 
-from plugins.hltv_sub.models import EventInfo, EventMvp, MvpStat
-from plugins.hltv_sub.parsers.common import (
+from plugins.cs_event_sub.models import EventInfo, EventMvp, MvpStat
+from plugins.cs_event_sub.providers.common import is_date_ongoing
+from plugins.cs_event_sub.providers.hltv.parsers.common import (
     absolute_url,
     extract_id_from_url,
     flag_of,
@@ -19,12 +19,6 @@ from plugins.hltv_sub.parsers.common import (
     pick_logo,
     text_of,
 )
-
-
-def is_ongoing(start_date: str, end_date: str, tz) -> bool:
-    """按页面给出的完整日期判断，不从展示字符串猜年份。"""
-    today = datetime.now(tz).date()
-    return date.fromisoformat(start_date) <= today <= date.fromisoformat(end_date)
 
 
 def parse_big_events(html: str, tz) -> list[EventInfo]:
@@ -90,7 +84,7 @@ def parse_event_info(html: str, event_id: str, tz) -> EventInfo:
         prize=text_of(soup.find("td", class_="prizepool")),
         teams=text_of(soup.find("td", class_="teamsNumber")),
         location=text_of(soup.find("td", class_="location")),
-        is_ongoing=is_ongoing(dates[0], dates[1], tz),
+        is_ongoing=is_date_ongoing(dates[0], dates[1], tz),
         mvp=parse_event_mvp(soup),
     )
 

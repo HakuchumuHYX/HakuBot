@@ -7,13 +7,13 @@ import re
 from bs4 import BeautifulSoup
 from nonebot import logger
 
-from plugins.hltv_sub.models import (
+from plugins.cs_event_sub.models import (
     EventMatchesMeta,
     EventMatchesPage,
     MatchInfo,
     MatchTimeHint,
 )
-from plugins.hltv_sub.parsers.common import (
+from plugins.cs_event_sub.providers.hltv.parsers.common import (
     is_grand_final_text,
     is_third_place_text,
     parse_start_time,
