@@ -1,4 +1,3 @@
 {
-    "database_path": "/var/lib/hakubot-webconsole/webconsole.db",
-    "api_token": "<至少 16 位的随机字符串，和 webconsole 配置里的一致>"
+    "database_path": "/var/lib/hakubot-webconsole/webconsole.db"
 }

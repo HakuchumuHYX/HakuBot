@@ -2,7 +2,7 @@
 
 基于 [NoneBot2](https://nonebot.dev/)（OneBot V11）的自用 QQ Bot，运行环境要求 Python 3.10+。
 
-项目分为 `plugins/`、`core/` 和 `utils/` 三层。大部分插件接入了 `core/` 的开关、冷却与权限体系，如果要单独抽出来用需要注意解耦。插件不自带帮助命令，用法统一写在外部帮助站，群里发 `help` 只会回复 `config/help_plugin/config.json` 里的文本。
+项目分为 `plugins/`、`core/` 和 `utils/` 三层。大部分插件接入了 `core/` 的开关与冷却体系，如果要单独抽出来用需要注意解耦。插件不自带帮助命令，用法统一写在外部帮助站，群里发 `help` 只会回复 `config/help_plugin/config.json` 里的文本。
 
 ## 部署与配置
 
@@ -66,12 +66,12 @@ services:
 - [image_processor](plugins/image_processor)：图像处理（GIF 倒放/变速、视频转 GIF、抠图、镜像、旋转、对称）。
 - [lunabot_imgexp](plugins/lunabot_imgexp)：多源搜图与 [X](https://x.com/) 图片获取，解耦修改自 [lunabot](https://github.com/NeuraXmy/lunabot)。
 - [pixiv_id_fetcher](plugins/pixiv_id_fetcher)：按 Pixiv ID 或链接取图，多页与 R18 走合并转发，动图转 GIF。
-- [plugin_manager](plugins/plugin_manager)：群内插件开关、冷却与权限管理入口。
+- [plugin_manager](plugins/plugin_manager)：群内插件开关、冷却与全局黑名单管理入口。
 - [recall](plugins/recall)：让 Bot 主动撤回已发出的消息。
 - [send_and_reply](plugins/send_and_reply)：群友私戳 Bot 主并由超管回复。
 - [sticker_saver](plugins/sticker_saver)：动画表情保存，移植自 [nonebot-plugin-sticker-saver](https://github.com/colasama/nonebot-plugin-sticker-saver)。
 - [stickers](plugins/stickers)：随机表情包，支持定向查看、群友投稿与超管管理。
-- [webconsole_bridge](plugins/webconsole_bridge)：对接外部控制台，上报响应、告警日志与在线状态，并提供命令等级覆写接口。
+- [webconsole_bridge](plugins/webconsole_bridge)：对接外部控制台，上报响应、告警日志与在线状态。
 - [welcome](plugins/welcome)：入群欢迎。
 
 ### 娱乐与互动

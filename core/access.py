@@ -8,15 +8,23 @@ from utils.json_io import atomic_write_json, load_json
 from utils.paths import project_root
 
 STATUS_FILE = project_root() / "data/core/plugin_status.json"
+BLACKLIST_FILE = project_root() / "data/core/blacklist.json"
 
 # {功能 ID: {群号: 开关}}，只记和默认值不同的群
 plugin_status: dict[str, dict[str, bool]] = {}
 
+# 全局黑名单 QQ 号集合
+blacklist: set[str] = set()
 
-def load_state_file(path) -> dict:
-    """读开关、CD 这类核心状态文件；文件坏了就报错，不带着空状态继续跑"""
+
+def load_state_file(path, *, expected_type: type = dict):
+    """读开关、CD、黑名单这类核心状态文件；文件坏了就报错，不带着空状态继续跑"""
     result = load_json(
-        path, expected_type=dict, default={}, missing_ok=True, backup_on_error=True
+        path,
+        expected_type=expected_type,
+        default=expected_type(),
+        missing_ok=True,
+        backup_on_error=True,
     )
     if not result.success:
         raise ValueError(f"核心状态文件无法读取: {path.name}") from result.error
@@ -27,14 +35,44 @@ def load() -> None:
     """启动时由 bootstrap 显式调用"""
     plugin_status.clear()
     plugin_status.update(load_state_file(STATUS_FILE))
+    blacklist.clear()
+    blacklist.update(
+        str(uid) for uid in load_state_file(BLACKLIST_FILE, expected_type=list)
+    )
 
 
 def _save() -> None:
     atomic_write_json(STATUS_FILE, plugin_status, indent=2, ensure_ascii=False)
 
 
+def _save_blacklist() -> None:
+    atomic_write_json(BLACKLIST_FILE, sorted(blacklist), indent=2, ensure_ascii=False)
+
+
 def is_superuser(user_id: str) -> bool:
     return user_id in get_driver().config.superusers
+
+
+def is_blacklisted(user_id: str) -> bool:
+    return bool(user_id) and not is_superuser(user_id) and user_id in blacklist
+
+
+def add_blacklist(user_id: str) -> bool:
+    """加入黑名单；已在名单内返回 False"""
+    if user_id in blacklist:
+        return False
+    blacklist.add(user_id)
+    _save_blacklist()
+    return True
+
+
+def remove_blacklist(user_id: str) -> bool:
+    """移出黑名单；不在名单内返回 False"""
+    if user_id not in blacklist:
+        return False
+    blacklist.discard(user_id)
+    _save_blacklist()
+    return True
 
 
 def _parent(feature_id: str) -> str:
