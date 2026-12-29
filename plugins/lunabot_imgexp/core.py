@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
-import aiohttp
 from nonebot import logger
 from PicImageSearch.model import Ascii2DResponse, SauceNAOResponse
 
 from plugins.lunabot_imgexp.config import config
+from utils.network.flaresolverr import flaresolverr
 from utils.network.http import (
     DEFAULT_TIMEOUT,
     get_client_session,
@@ -116,7 +116,7 @@ async def search_saucenao(
     min_similarity: int = 60,
 ) -> ImageSearchResult:
     try:
-        if not config.flaresolverr_url:
+        if not flaresolverr.enabled:
             return ImageSearchResult(
                 source="SauceNAO", results=[], error="未配置 FlareSolverr"
             )
@@ -132,23 +132,20 @@ async def search_saucenao(
                 "url": img_url,
             }
         )
-        async with aiohttp.ClientSession() as http:
-            result = await _flaresolverr(
-                http,
-                cmd="request.get",
-                url=f"https://saucenao.com/search.php?{query}",
-            )
-        solution = result["solution"]
+        solution = await flaresolverr.get(
+            f"https://saucenao.com/search.php?{query}",
+            timeout_seconds=30,
+        )
         # 浏览器把 JSON 包在 <pre> 里显示
-        pre = re.search(r"<pre[^>]*>(.*?)</pre>", solution["response"], re.S)
+        pre = re.search(r"<pre[^>]*>(.*?)</pre>", solution.html, re.S)
         if not pre:
-            raise Exception(f"返回的不是 JSON（HTTP {solution['status']}）")
+            raise Exception(f"返回的不是 JSON（HTTP {solution.status}）")
         data = json.loads(html.unescape(pre.group(1)))
         # status 小于 0 是请求本身被拒（key 无效、额度用完、图片拉不到等）
         if data["header"]["status"] < 0:
             raise Exception(data["header"].get("message"))
         results = SauceNAOResponse(
-            {**data, "status_code": solution["status"]}, solution["url"]
+            {**data, "status_code": solution.status}, solution.url
         )
 
         # 转载号与原作者的相似度往往几乎相同：同一作品只保留最高分，并显示作者便于分辨
@@ -184,19 +181,9 @@ async def search_saucenao(
         return ImageSearchResult(source="SauceNAO", results=[], error=f"搜索失败: {e}")
 
 
-async def _flaresolverr(http: aiohttp.ClientSession, **payload) -> dict:
-    async with http.post(
-        config.flaresolverr_url, json={"maxTimeout": 30000, **payload}
-    ) as resp:
-        data = await resp.json()
-    if data.get("status") != "ok":
-        raise Exception(f"FlareSolverr: {data.get('message')}")
-    return data
-
-
 async def search_ascii2d(img_url: str, limit: int = 3) -> ImageSearchResult:
     try:
-        if not config.flaresolverr_url:
+        if not flaresolverr.enabled:
             return ImageSearchResult(
                 source="Ascii2D", results=[], error="未配置 FlareSolverr"
             )
@@ -204,32 +191,29 @@ async def search_ascii2d(img_url: str, limit: int = 3) -> ImageSearchResult:
 
         # Ascii2D 在 Cloudflare 后面，拿到 clearance 后上传文件接口仍会被质询，
         # 只能让 FlareSolverr 的浏览器走按链接搜索（color 检索）
-        async with aiohttp.ClientSession() as http:
-            sid = (await _flaresolverr(http, cmd="sessions.create"))["session"]
-            try:
-                home = await _flaresolverr(
-                    http, cmd="request.get", url="https://ascii2d.net/", session=sid
-                )
-                token = re.search(
-                    r'name="authenticity_token" value="([^"]+)"',
-                    home["solution"]["response"],
-                ).group(1)
-                result = await _flaresolverr(
-                    http,
-                    cmd="request.post",
-                    url="https://ascii2d.net/search/uri",
-                    postData=urlencode(
-                        {"utf8": "✓", "authenticity_token": token, "uri": img_url}
-                    ),
-                    session=sid,
-                )
-            finally:
-                await _flaresolverr(http, cmd="sessions.destroy", session=sid)
+        async with flaresolverr.batch() as fs:
+            home = await fs.get("https://ascii2d.net/", timeout_seconds=30)
+            match = re.search(
+                r'name="authenticity_token" value="([^"]+)"',
+                home.html,
+            )
+            if not match:
+                raise Exception("未找到 Ascii2D 表单令牌")
+            solution = await fs.post(
+                "https://ascii2d.net/search/uri",
+                post_data=urlencode(
+                    {
+                        "utf8": "✓",
+                        "authenticity_token": match.group(1),
+                        "uri": img_url,
+                    }
+                ),
+                timeout_seconds=30,
+            )
 
-        solution = result["solution"]
         # 第一项是查询图本身；没有外链的结果没有参考价值，同一链接常重复出现
         unique = {}
-        for item in Ascii2DResponse(solution["response"], solution["url"]).raw[1:]:
+        for item in Ascii2DResponse(solution.html, solution.url).raw[1:]:
             if item.url:
                 unique.setdefault(item.url, item)
         results = list(unique.values())[:limit]
@@ -324,12 +308,18 @@ async def search_googlelens(
 
 
 async def search_image(img_url: str) -> tuple[bytes, list[ImageSearchResult]]:
-    results = await asyncio.gather(
-        _with_timeout(search_saucenao(img_url), "SauceNAO"),
+    async def _search_flaresolverr() -> tuple[ImageSearchResult, ImageSearchResult]:
+        # 两路共用 FlareSolverr 单会话，按顺序执行避免 Ascii2D 的独立超时被排队时间吃掉
+        saucenao = await _with_timeout(search_saucenao(img_url), "SauceNAO")
         # Cloudflare 偶尔要长时间验证，单独限时，别拖慢整体出结果
-        _with_timeout(search_ascii2d(img_url), "Ascii2D", 45),
+        ascii2d = await _with_timeout(search_ascii2d(img_url), "Ascii2D", 45)
+        return saucenao, ascii2d
+
+    (saucenao, ascii2d), googlelens = await asyncio.gather(
+        _search_flaresolverr(),
         _with_timeout(search_googlelens(img_url), "GoogleLens"),
     )
+    results = [saucenao, ascii2d, googlelens]
 
     image = await render_template(
         TEMPLATE_DIR,

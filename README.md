@@ -2,6 +2,24 @@
 
 项目分为 `plugins/`、`core/` 和根目录 `utils/` 三层，详见 [结构说明](ARCHITECTURE.md)。插件配置集中在 `config/<插件名>/config.json`（不入库），脱敏示例在 `config-example/`，新部署时 `cp -rn config-example/. config/` 后填写；公共字体、浏览器和模型集中在 `data/shared/`。图片统一由 Chromium 渲染，模板放在各插件的 `templates/` 下。各插件不带帮助命令，用法统一写在帮助站；`help` 只回复 `config/help_plugin/config.json` 里的一段文字。
 
+需要绕过 Cloudflare 质询的功能（`hltv_sub` 以及 `lunabot_imgexp` 的 SauceNAO / Ascii2D 搜图）共用外部 [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) 服务，在 `config/flaresolverr/config.json` 配置服务地址与空闲释放时长（`url` 置空表示禁用，对应功能将不可用）。最小 `compose.yaml` 参考：
+
+```yaml
+services:
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
+    restart: unless-stopped
+    mem_limit: 1024m
+    memswap_limit: 1024m
+    ports:
+      - "127.0.0.1:8191:8191"
+    environment:
+      TZ: Asia/Shanghai
+      LANG: en_US
+      HEADLESS: "true"
+      DISABLE_MEDIA: "true"
+```
+
 <div align="center">
 
 ![Python](https://img.shields.io/badge/Python-3.10+-blue?style=flat-square)

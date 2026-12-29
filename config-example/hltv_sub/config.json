@@ -1,8 +1,6 @@
 {
-    "flaresolverr_url": "http://127.0.0.1:8191/v1",
     "flaresolverr_timeout_seconds": 60,
     "request_interval_seconds": 0.0,
-    "session_max_requests": 30,
     "block_cooldown_seconds": 600,
     "block_cooldown_max_seconds": 7200,
     "timezone": "Asia/Shanghai",

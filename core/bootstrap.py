@@ -16,10 +16,11 @@ def configure(driver):
     access.load()
     cooldown.load()
     levels.load()
+    from utils.network.flaresolverr import flaresolverr
     from utils.network.http import close_sessions
     from utils.rendering.browser import browser_pool
 
-    runtime.closers.extend((close_sessions, browser_pool.close))
+    runtime.closers.extend((close_sessions, browser_pool.close, flaresolverr.close))
 
     # NoneBot 自己的 "Bot N connected" 是 INFO，被 bot.py 的 stdout 过滤掉了，这里补一行
     @driver.on_bot_connect

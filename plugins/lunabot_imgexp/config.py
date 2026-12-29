@@ -7,8 +7,6 @@ class Config(ConfigModel):
     serp_apikey: str
     proxy: str | None
     watermark_text: str
-    # Ascii2D 搜索要过 FlareSolverr，没配就跳过 Ascii2D
-    flaresolverr_url: str
 
 
 config = load_config("lunabot_imgexp", Config)

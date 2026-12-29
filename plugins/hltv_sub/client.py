@@ -1,4 +1,4 @@
-"""HLTV 页面数据获取、共享会话、缓存与访问冷却。"""
+"""HLTV 页面数据获取、缓存与访问冷却。"""
 
 from __future__ import annotations
 
@@ -8,14 +8,17 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
-from uuid import uuid4
 
-import httpx
 import pytz
 from bs4 import BeautifulSoup
 from nonebot import logger
 
 from utils.json_io import atomic_write_json, load_json
+from utils.network.flaresolverr import (
+    FlareSolverrError,
+    FlareSolverrSolution,
+    flaresolverr,
+)
 from utils.paths import PluginPaths
 
 from plugins.hltv_sub.config import plugin_config
@@ -27,10 +30,9 @@ from plugins.hltv_sub.parsers.stats import parse_match_stats
 
 
 class HLTVFetchError(Exception):
-    def __init__(self, reason: str, *, retry_at: float = 0, recoverable: bool = False):
+    def __init__(self, reason: str, *, retry_at: float = 0):
         self.reason = reason
         self.retry_at = retry_at
-        self.recoverable = recoverable
         message = f"HLTV 暂时无法访问（{reason}）"
         if retry_at:
             when = datetime.fromtimestamp(retry_at, timezone.utc).astimezone(
@@ -53,18 +55,12 @@ class HLTVClient:
         self._tz = pytz.timezone(plugin_config.timezone)
         self._timeout = plugin_config.flaresolverr_timeout_seconds
         self._interval = plugin_config.request_interval_seconds
-        self._session_max_requests = plugin_config.session_max_requests
-        self._endpoint = plugin_config.flaresolverr_url
         self._cooldown = plugin_config.block_cooldown_seconds
         self._max_cooldown = plugin_config.block_cooldown_max_seconds
         self._state_path = PluginPaths("hltv_sub").data / "http_state.json"
-        self._session_state_path = PluginPaths("hltv_sub").data / "session_state.json"
-        self._client: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
         self._last_request = 0.0
         self._request_count = 0
-        # 只记在内存里：Bot 重启后沿用旧会话会从 0 重新计数，最多多用一轮。
-        self._session_requests = 0
         # 记抓取时刻而非过期时刻：同一页面，后台检查要新鲜的，群命令可以接受旧一点的。
         self._cache: OrderedDict[str, tuple[float, FetchResult]] = OrderedDict()
         self._inflight: dict[str, asyncio.Task] = {}
@@ -75,13 +71,6 @@ class HLTVClient:
             raise ValueError("HLTV 暂停状态文件无法读取")
         self._blocked_until = state.data.get("blocked_until", 0.0)
         self._blocks = state.data.get("blocks", 0)
-        session_state = load_json(self._session_state_path, missing_ok=True, default={})
-        if not session_state.success:
-            raise ValueError("HLTV 会话状态文件无法读取")
-        self._session_id = session_state.data.get("selected_session_id", "")
-        self._pending_cleanup_id = session_state.data.get(
-            "pending_cleanup_session_id", ""
-        )
 
     async def get_big_events(self) -> list[EventInfo]:
         """获取 Big Events（正在进行 + 即将举行的赛事）"""
@@ -218,67 +207,12 @@ class HLTVClient:
         logger.warning(f"[HLTV] 暂停访问 reason={reason} seconds={delay}")
         return HLTVFetchError(reason, retry_at=self._blocked_until)
 
-    def _save_session_state(self) -> None:
-        atomic_write_json(
-            self._session_state_path,
-            {
-                "selected_session_id": self._session_id,
-                "pending_cleanup_session_id": self._pending_cleanup_id,
-            },
-        )
-
-    async def start(self) -> None:
-        async with self._lock:
-            self._check_pause()
-            try:
-                await self._prepare_session()
-            except HLTVFetchError as exc:
-                raise self._pause(exc.reason) from None
-
-    async def _prepare_session(self) -> None:
-        data = await self._call("sessions.list")
-        sessions = data.get("sessions")
-        if not isinstance(sessions, list) or any(
-            not isinstance(session, str) or not session for session in sessions
-        ):
-            raise HLTVFetchError("FlareSolverr 会话列表无效")
-
-        if not self._session_id:
-            self._session_id = sessions[0] if sessions else str(uuid4())
-            self._save_session_state()
-            logger.debug(f"[HLTV] 选择浏览器会话 session={self._session_id}")
-
-        if self._session_id not in sessions:
-            created = await self._call("sessions.create", session=self._session_id)
-            if created.get("session") != self._session_id:
-                raise HLTVFetchError("FlareSolverr 返回了不匹配的会话 ID")
-            self._session_requests = 0
-            logger.debug(f"[HLTV] 新会话创建成功 session={self._session_id}")
-
-        if self._pending_cleanup_id:
-            if self._pending_cleanup_id in sessions:
-                await self._call("sessions.destroy", session=self._pending_cleanup_id)
-            logger.debug(f"[HLTV] 旧会话清理完成 session={self._pending_cleanup_id}")
-            self._pending_cleanup_id = ""
-            self._save_session_state()
-
-    async def _replace_session(self) -> None:
-        self._pending_cleanup_id = self._session_id
-        self._session_id = str(uuid4())
-        # 先记下新旧 ID；创建超时或 Bot 重启后仍能继续同一次更换。
-        self._save_session_state()
-        logger.debug("[HLTV] 开始更换浏览器会话")
-        await self._prepare_session()
-
     async def close(self) -> None:
         self._closed = True
         tasks = list(self._inflight.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        if self._client is not None:
-            await self._client.aclose()
-            self._client = None
         self._cache.clear()
 
     async def _fetch(
@@ -319,21 +253,7 @@ class HLTVClient:
         async with self._lock:
             self._check_pause()
             try:
-                await self._prepare_session()
-                if self._session_requests >= self._session_max_requests:
-                    await self._replace_session()
-                try:
-                    result = await self._request(url, key)
-                except HLTVFetchError as exc:
-                    # 结局只有两种：换会话成功（下面 INFO），或进入暂停（_pause 的 WARNING）
-                    logger.debug(f"[HLTV] 首次抓取失败 page={key} reason={exc.reason}")
-                    if not exc.recoverable:
-                        raise
-                    await self._replace_session()
-                    result = await self._request(url, key)
-                    logger.info(
-                        f"[HLTV] 换会话重试成功 page={key} first_reason={exc.reason}"
-                    )
+                result = await self._request(url, key)
             except HLTVFetchError as exc:
                 raise self._pause(exc.reason) from None
             if self._blocked_until:
@@ -347,91 +267,17 @@ class HLTVClient:
                 self._cache.popitem(last=False)
             return result
 
-    async def _call(self, command: str, **params) -> dict:
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                timeout=self._timeout + 30, trust_env=False
-            )
+    @staticmethod
+    def _validate_page(solution: FlareSolverrSolution) -> None:
+        html = solution.html
+        if not html.strip():
+            raise FlareSolverrError("页面响应为空", recoverable=True)
         try:
-            response = await self._client.post(
-                self._endpoint,
-                json={"cmd": command, **params},
-            )
-            data = response.json()
-        except (httpx.HTTPError, ValueError):
-            raise HLTVFetchError("FlareSolverr 连接失败或响应无效") from None
-
-        if not isinstance(data, dict):
-            raise HLTVFetchError("FlareSolverr 响应无效")
-        if data.get("status") != "ok":
-            # 服务异常可能含 URL、代理凭据或浏览器堆栈，仅输出归类后的原因。
-            message = str(data.get("message", "")).lower()
-            if command == "sessions.destroy" and "session doesn't exist" in message:
-                return data
-            if command != "request.get":
-                raise HLTVFetchError(f"FlareSolverr 会话管理失败（{command}）")
-            if any(
-                marker in message
-                for marker in (
-                    "tab crashed",
-                    "invalid session id",
-                    "disconnected",
-                    "no such window",
-                    "chrome not reachable",
-                    "not connected to devtools",
-                )
-            ):
-                raise HLTVFetchError("浏览器崩溃或断连", recoverable=True)
-            if "timeout after" in message:
-                raise HLTVFetchError("页面处理超时", recoverable=True)
-            if any(
-                marker in message
-                for marker in (
-                    "captcha detected",
-                    "challenge not solved",
-                    "cloudflare has blocked",
-                    "access denied",
-                )
-            ):
-                raise HLTVFetchError("浏览器挑战未通过", recoverable=True)
-            raise HLTVFetchError("FlareSolverr 页面处理异常", recoverable=True)
-        if not response.is_success:
-            raise HLTVFetchError("FlareSolverr API 请求失败")
-        return data
-
-    async def _request(self, url: str, key: str) -> FetchResult:
-        delay = self._last_request + self._interval - time.monotonic()
-        if delay > 0:
-            await asyncio.sleep(delay)
-        self._check_pause()
-        self._last_request = time.monotonic()
-        self._request_count += 1
-        self._session_requests += 1
-        logger.debug(
-            f"[HLTV] request page={key} count={self._request_count} "
-            f"session={self._session_id}"
-        )
-        data = await self._call(
-            "request.get",
-            session=self._session_id,
-            url=url,
-            maxTimeout=self._timeout * 1000,
-        )
-        solution = data.get("solution")
-        if not isinstance(solution, dict):
-            raise HLTVFetchError("FlareSolverr 页面响应无效")
-        html = solution.get("response")
-        final_url = solution.get("url")
-        if not isinstance(html, str) or not html.strip():
-            raise HLTVFetchError("页面响应为空", recoverable=True)
-        if not isinstance(final_url, str):
-            raise HLTVFetchError("页面地址缺失", recoverable=True)
-        try:
-            parts = urlsplit(final_url)
+            parts = urlsplit(solution.url)
         except ValueError:
-            raise HLTVFetchError("页面地址无效", recoverable=True) from None
+            raise FlareSolverrError("页面地址无效", recoverable=True) from None
         if parts.scheme != "https" or parts.hostname != "www.hltv.org":
-            raise HLTVFetchError("页面跳转到了非 HLTV 地址", recoverable=True)
+            raise FlareSolverrError("页面跳转到了非 HLTV 地址", recoverable=True)
 
         # FlareSolverr 的 solution.status 固定为 200，必须检查实际页面。
         soup = BeautifulSoup(html, "lxml")
@@ -453,11 +299,11 @@ class HLTVClient:
             is not None
         )
         if blocked:
-            raise HLTVFetchError("页面仍为挑战或拒绝访问页", recoverable=True)
+            raise FlareSolverrError("页面仍为挑战或拒绝访问页", recoverable=True)
         if "hltv.org" not in title or any(
             marker in title for marker in ("not found", "server error", "unavailable")
         ):
-            raise HLTVFetchError("无法识别 HLTV 页面", recoverable=True)
+            raise FlareSolverrError("无法识别 HLTV 页面", recoverable=True)
         body = soup.body
         if body is not None:
             # Cookie 弹窗不能作为赛程正文存在的证据。
@@ -466,12 +312,29 @@ class HLTVClient:
             ):
                 element.decompose()
         if body is None or not body.get_text(" ", strip=True):
-            raise HLTVFetchError("页面正文为空", recoverable=True)
+            raise FlareSolverrError("页面正文为空", recoverable=True)
+
+    async def _request(self, url: str, key: str) -> FetchResult:
+        delay = self._last_request + self._interval - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+        self._check_pause()
+        self._last_request = time.monotonic()
+        self._request_count += 1
+        logger.debug(f"[HLTV] request page={key} count={self._request_count}")
+        try:
+            solution = await flaresolverr.get(
+                url,
+                timeout_seconds=self._timeout,
+                validate=self._validate_page,
+            )
+        except FlareSolverrError as exc:
+            raise HLTVFetchError(exc.reason) from None
         logger.debug(
             f"[HLTV] response page={key} "
             f"elapsed={time.monotonic() - self._last_request:.2f}s"
         )
-        return FetchResult(text=html, final_url=final_url)
+        return FetchResult(text=solution.html, final_url=solution.url)
 
 
 hltv_client = HLTVClient()
