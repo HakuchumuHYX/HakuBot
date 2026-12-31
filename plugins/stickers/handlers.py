@@ -16,7 +16,7 @@ from core.access import switch_rule
 from core.cooldown import cooldown_remaining, mark_cooldown
 from core.settings import ConfigModel, load_config
 from plugins.stickers import render, store
-from utils.images.dedupe import find_duplicate
+from utils.images.dedupe import DuplicateIndex
 from utils.images.formats import MIME_TYPES
 from utils.logging import get_exc_desc
 from utils.network.images import DownloadedImage, fetch_image
@@ -148,18 +148,24 @@ async def handle_contribute(bot: Bot, event: GroupMessageEvent, state: T_State):
     if not downloaded:
         await contribute_matcher.finish("投稿失败！无法下载任何图片")
 
-    existing = store.images(folder)
+    index = (
+        None
+        if force
+        else await asyncio.to_thread(DuplicateIndex, store.images(folder))
+    )
     duplicates = []
     for image in downloaded:
         duplicate = (
             None
-            if force
-            else await asyncio.to_thread(find_duplicate, image.data, existing)
+            if index is None
+            else await asyncio.to_thread(index.find, image.data)
         )
         if duplicate:
             duplicates.append((duplicate, image))
         else:
-            store.add_image(folder, image.data, image.extension)
+            path = store.add_image(folder, image.data, image.extension)
+            if index is not None:
+                await asyncio.to_thread(index.add, path)
     saved = len(downloaded) - len(duplicates)
     logger.info(
         f"群 {event.group_id} 向 {folder} 投稿：保存 {saved} 张，重复 {len(duplicates)} 张"

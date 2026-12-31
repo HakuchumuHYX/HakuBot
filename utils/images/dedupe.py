@@ -77,10 +77,6 @@ def _file_signature(path: Path) -> Signature:
     return dhash, frames
 
 
-def _close(a: Signature, b: Signature) -> bool:
-    return a[1] == b[1] and (a[0] ^ b[0]).bit_count() <= HAMMING_THRESHOLD
-
-
 def _pixels(image: Image.Image) -> np.ndarray:
     resized = to_rgb(image).resize(COMPARE_SIZE, Image.Resampling.LANCZOS)
     # 转 float 再相减，uint8 相减会回绕
@@ -94,39 +90,58 @@ def _same_frame(a: Image.Image, b: Image.Image, index: int) -> bool:
 
 
 def _same_image(a: Image.Image, b: Image.Image) -> bool:
-    """调用前 _close 已保证两边帧数相同"""
+    """调用前已保证两边帧数相同"""
     frames = getattr(a, "n_frames", 1)
     indexes = sorted({0, frames // 2, frames - 1})
     return all(_same_frame(a, b, index) for index in indexes)
 
 
-def find_duplicate(source: Path | bytes, existing: list[Path]) -> Path | None:
-    """source 和 existing 里的哪张重复；没有返回 None"""
-    opened = io.BytesIO(source) if isinstance(source, bytes) else source
-    with Image.open(opened) as new_image:
-        new_signature = _signature(new_image)
-        for path in existing:
-            if not _close(_file_signature(path), new_signature):
-                continue
-            with Image.open(path) as old_image:
-                if _same_image(new_image, old_image):
-                    return path
-    return None
+def _open(source: Path | bytes) -> Image.Image:
+    return Image.open(io.BytesIO(source) if isinstance(source, bytes) else source)
+
+
+class DuplicateIndex:
+    """单次批量投稿用的内存签名表，按帧数分桶，避免每张图重复扫目录 xattr"""
+
+    def __init__(self, paths: list[Path]) -> None:
+        self._by_frames: dict[int, list[tuple[Path | bytes, int]]] = {}
+        for path in paths:
+            self.add(path)
+
+    def add(self, source: Path | bytes) -> None:
+        if isinstance(source, Path):
+            dhash, frames = _file_signature(source)
+        else:
+            with _open(source) as image:
+                dhash, frames = _signature(image)
+        self._by_frames.setdefault(frames, []).append((source, dhash))
+
+    def find(self, source: Path | bytes) -> Path | bytes | None:
+        with _open(source) as new_image:
+            dhash, frames = _signature(new_image)
+            for keep, keep_dhash in self._by_frames.get(frames, ()):
+                if (keep_dhash ^ dhash).bit_count() > HAMMING_THRESHOLD:
+                    continue
+                with _open(keep) as old_image:
+                    if _same_image(new_image, old_image):
+                        return keep
+        return None
 
 
 def find_duplicate_pairs(paths: list[Path]) -> list[tuple[Path, Path]]:
     """paths 由调用方按先后排好；返回 (保留的, 重复的)，每组保留最早那张"""
-    kept: list[tuple[Path, Signature]] = []
+    kept_by_frames: dict[int, list[tuple[Path, int]]] = {}
     pairs = []
     for path in paths:
-        signature = _file_signature(path)
-        for keep, keep_signature in kept:
-            if not _close(keep_signature, signature):
+        dhash, frames = _file_signature(path)
+        bucket = kept_by_frames.setdefault(frames, [])
+        for keep, keep_dhash in bucket:
+            if (keep_dhash ^ dhash).bit_count() > HAMMING_THRESHOLD:
                 continue
             with Image.open(keep) as a, Image.open(path) as b:
                 if _same_image(a, b):
                     pairs.append((keep, path))
                     break
         else:
-            kept.append((path, signature))
+            bucket.append((path, dhash))
     return pairs

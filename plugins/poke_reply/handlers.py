@@ -24,7 +24,7 @@ from core.cooldown import cooldown_remaining, mark_cooldown
 from plugins.poke_reply import store
 from plugins.poke_reply.admin import notify_superusers
 from plugins.poke_reply.config import MAX_TEXT_LENGTH, TEXT_SIMILARITY_THRESHOLD
-from utils.images.dedupe import find_duplicate
+from utils.images.dedupe import DuplicateIndex
 from utils.logging import get_exc_desc
 from utils.network.images import fetch_image
 from utils.onebot.forward import ForwardItem, send_forward_msg
@@ -142,6 +142,7 @@ async def _save_text(matcher: Matcher, group_id: int, text: str) -> dict:
 
 
 async def _save_images(matcher: Matcher, group_id: int, urls: list[str]) -> dict:
+    index = await asyncio.to_thread(DuplicateIndex, store.images(group_id))
     downloaded = []
     for url in urls:
         try:
@@ -149,14 +150,20 @@ async def _save_images(matcher: Matcher, group_id: int, urls: list[str]) -> dict
         except Exception as e:
             logger.warning(f"下载投稿图片失败: {url}: {get_exc_desc(e)}")
             await matcher.finish("图片投稿失败，下载图片时出错喵")
-        duplicate = await asyncio.to_thread(
-            find_duplicate, image.data, store.images(group_id)
-        )
-        if duplicate:
-            logger.info(f"群 {group_id} 图片投稿重复: {duplicate.name}")
-            await matcher.finish("投稿失败，本群已经有类似的图片了喵！")
+        duplicate = await asyncio.to_thread(index.find, image.data)
+        if duplicate is not None:
+            if isinstance(duplicate, Path):
+                logger.info(f"群 {group_id} 图片投稿重复: {duplicate.name}")
+                await matcher.finish("投稿失败，本群已经有类似的图片了喵！")
+            logger.info(f"群 {group_id} 本次投稿包含重复图片")
+            await matcher.finish("投稿失败，这次发的图片里有重复的喵！")
+        await asyncio.to_thread(index.add, image.data)
         downloaded.append(image)
-    filenames = [store.add_image(group_id, i.data, i.extension) for i in downloaded]
+    filenames = []
+    for image in downloaded:
+        filename = store.add_image(group_id, image.data, image.extension)
+        filenames.append(filename)
+        await asyncio.to_thread(index.add, store.image_dir(group_id) / filename)
     return {"kind": "image", "filenames": filenames}
 
 
