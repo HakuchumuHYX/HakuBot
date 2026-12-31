@@ -14,9 +14,7 @@ from uuid import uuid4
 
 import httpx
 from nonebot import logger
-from pydantic import Field
 
-from core.settings import ConfigModel, load_config
 from utils.json_io import atomic_write_json, load_json
 from utils.paths import project_root
 
@@ -24,12 +22,6 @@ _RECONNECT_DELAY_SECONDS = 8
 _CONTROL_TIMEOUT_SECONDS = 15
 _CREATE_TIMEOUT_SECONDS = 60
 _CLOSE_DESTROY_TIMEOUT_SECONDS = 5
-
-
-class _Config(ConfigModel):
-    # 空字符串表示未启用 FlareSolverr。
-    url: str
-    idle_seconds: int = Field(gt=0)
 
 
 class _ConnectionDropped(Exception):
@@ -90,14 +82,19 @@ class _BatchSession:
 
 
 class FlareSolverrClient:
-    def __init__(self, config: _Config) -> None:
-        self._endpoint = config.url.strip()
-        self._idle_seconds = config.idle_seconds
+    def __init__(self) -> None:
+        self._endpoint = ""
+        self._idle_seconds = 0
         self._state_path = project_root() / "data/shared/flaresolverr_session.json"
         self._client: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
         self._idle_task: asyncio.Task | None = None
         self._closed = False
+        self._session_id = ""
+
+    def configure(self, url: str, idle_seconds: int) -> None:
+        self._endpoint = url.strip()
+        self._idle_seconds = idle_seconds
         state = load_json(self._state_path, missing_ok=True, default={})
         if not state.success:
             raise ValueError("FlareSolverr 会话状态文件无法读取")
@@ -394,4 +391,4 @@ class FlareSolverrClient:
                 raise
 
 
-flaresolverr = FlareSolverrClient(load_config("flaresolverr", _Config))
+flaresolverr = FlareSolverrClient()

@@ -6,12 +6,20 @@ from nonebot.adapters import Event
 from nonebot.exception import IgnoredException
 from nonebot.matcher import Matcher
 from nonebot.message import run_preprocessor
+from pydantic import Field
 from utils.paths import project_root
 from core import access, cooldown
 from core.lifecycle import runtime
+from core.settings import ConfigModel, load_config
 
 # 黑名单用户触发时仅放行纯静默记录的 priority=1 旁听，主动查询命令照常拦截
 _BLACKLIST_EXEMPT_PLUGINS = frozenset({"group_daily_analysis", "group_statistics"})
+
+
+class _FlareSolverrConfig(ConfigModel):
+    # 空字符串表示未启用 FlareSolverr。
+    url: str
+    idle_seconds: int = Field(gt=0)
 
 
 def configure(driver):
@@ -26,6 +34,8 @@ def configure(driver):
     from utils.network.http import close_sessions
     from utils.rendering.browser import browser_pool
 
+    fs_config = load_config("flaresolverr", _FlareSolverrConfig)
+    flaresolverr.configure(fs_config.url, fs_config.idle_seconds)
     runtime.closers.extend((close_sessions, browser_pool.close, flaresolverr.close))
 
     @run_preprocessor
