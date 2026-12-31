@@ -5,37 +5,35 @@ description = "HakuBot"
 readme = "README.md"
 requires-python = ">=3.10, <4.0"
 dependencies = [
+    # 核心框架
     "nonebot2[fastapi]>=2.4.4",
     "nonebot-adapter-onebot>=2.4.6",
-    # NoneBot 插件
-    "nonebot-plugin-apscheduler",
-    "markdown",
-    "pymdown-extensions",
-    "python-markdown-math",
-    "pygments",
-    "nonebot-plugin-alconna",
-    "nonebot-plugin-userinfo",
-    # 通用依赖
-    "httpx",
-    "aiohttp",
-    "aiofiles",
-    "pillow",
-    "numpy",
-    "opencv-python-headless",
-    "beautifulsoup4",
-    "pytz",
-    "aiosqlite",
-    "tenacity",
-    "jinja2",
-    "playwright",
-    "sqlmodel",
-    "PicImageSearch",
-    "pydantic",
-    "pycryptodome",
+    "nonebot-plugin-apscheduler>=0.5.0",
+    "pydantic>=2.10.0",
+    "loguru>=0.7.0",
+    # 渲染与文本
+    "playwright>=1.50.0",
+    "jinja2>=3.1.0",
+    "markupsafe>=2.1.0",
+    "markdown>=3.7",
+    "pymdown-extensions>=10.14",
+    "python-markdown-math>=0.9",
+    "pygments>=2.18.0",
+    # 网络、解析与数据
+    "httpx>=0.28.0",
+    "beautifulsoup4>=4.12.0",
+    "msgpack>=1.0.3",
     "json-repair>=0.58.0",
-    "psutil>=7.2.2",
-    "openai>=2.32.0",
+    # 图像与 AI
+    "pillow>=11.0.0",
+    "numpy>=2.0.0",
+    "opencv-python-headless>=4.10.0",
     "onnxruntime>=1.24.3",
+    "openai>=2.32.0",
+    # 专用业务
+    "PicImageSearch>=3.12.0",
+    "pycryptodome>=3.20.0",
+    "psutil>=7.2.2",
     "emoji>=2.15.0",
 ]
 

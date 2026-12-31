@@ -10,16 +10,14 @@ platform/bilibili/platforms.py。踩过的坑：
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 import random
 from typing import Any
 
-import aiohttp
 from nonebot import logger
 
-from utils.network.http import get_client_session, get_effective_proxy
+from utils.network.http import NetworkError, get_http_client, make_timeout
 from utils.logging import get_exc_desc
 from utils.text import truncate
 from plugins.bili_dyn_sub.config import plugin_config
@@ -56,7 +54,7 @@ DM_COVER_IMG_STR = base64.b64encode(_FAKE_WEBGL_RENDERER.encode("utf-8")).decode
 _DM_IMG_STR_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 # 网络层异常（连接失败/超时/读取中断），统一归为网络错误而非风控
-_NET_ERRORS = (aiohttp.ClientError, asyncio.TimeoutError)
+_NET_ERRORS = NetworkError
 # 视为「暂时性服务端问题」的 HTTP 状态：按网络错误做短退避，不升级为风控
 _TRANSIENT_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
 
@@ -141,10 +139,10 @@ def build_feed_params(uid: str) -> dict[str, str]:
 # ============================ feed/space 取数 ============================ #
 
 
-def _build_timeout() -> aiohttp.ClientTimeout:
+def _build_timeout():
     """bison 的 4s 超时在跨境时会误判为网络故障，这里按配置给（默认连接 5s / 总 10s）"""
-    return aiohttp.ClientTimeout(
-        total=plugin_config.http_timeout_total,
+    return make_timeout(
+        plugin_config.http_timeout_total,
         connect=plugin_config.http_timeout_connect,
     )
 
@@ -163,19 +161,18 @@ async def fetch_space_feed(
         logger.debug(f"UID {uid} 本次取数没有可用 cookie，大概率会被 -352 拒绝")
 
     try:
-        async with get_client_session("bilibili").get(
+        resp = await get_http_client("bilibili", proxy=plugin_config.proxy).get(
             FEED_SPACE_URL,
             params=params,
             headers=headers,
             cookies=cookies,
-            proxy=get_effective_proxy(plugin_config.proxy),
             timeout=_build_timeout(),
-        ) as resp:
-            status = resp.status
-            if status == 200:
-                # 让 B 站自己给 buvid/ticket 续期（本插件不做主动续期）
-                credential_manager.update_from_response(resp.cookies)
-            body = await resp.text()
+        )
+        status = resp.status_code
+        if status == 200:
+            # 让 B 站自己给 buvid/ticket 续期（本插件不做主动续期）
+            credential_manager.update_from_response(resp.cookies)
+        body = resp.text
     except _NET_ERRORS as e:
         raise BiliNetworkError(
             f"请求 feed/space 失败: {get_exc_desc(e)}", uid=uid
@@ -274,16 +271,15 @@ async def fetch_opus_detail(dyn_id: str) -> dict[str, Any]:
         "features": OPUS_DETAIL_FEATURES,
     }
     try:
-        async with get_client_session("bilibili").get(
+        resp = await get_http_client("bilibili", proxy=plugin_config.proxy).get(
             OPUS_DETAIL_URL,
             params=params,
             headers=credential_manager.build_headers(),
             cookies=await credential_manager.get_cookies(),
-            proxy=get_effective_proxy(plugin_config.proxy),
             timeout=_build_timeout(),
-        ) as resp:
-            status = resp.status
-            body = await resp.text()
+        )
+        status = resp.status_code
+        body = resp.text
     except _NET_ERRORS as e:
         raise BiliNetworkError(f"请求专栏 {dyn_id} 全文失败: {get_exc_desc(e)}") from e
 
@@ -308,17 +304,16 @@ async def fetch_opus_detail(dyn_id: str) -> dict[str, Any]:
 async def fetch_user_name(uid: str) -> str | None:
     """取 UP 昵称（订阅命令回显用）。走直播开放接口，无风控、无需 cookie；失败返回 None"""
     try:
-        async with get_client_session("bilibili").get(
+        resp = await get_http_client("bilibili", proxy=plugin_config.proxy).get(
             LIVE_USER_INFO_URL,
             params={"uid": uid},
             headers=credential_manager.build_headers(),
-            proxy=get_effective_proxy(plugin_config.proxy),
             timeout=_build_timeout(),
-        ) as resp:
-            if resp.status != 200:
-                logger.warning(f"查询 UID {uid} 昵称返回 HTTP {resp.status}")
-                return None
-            raw = await resp.json(content_type=None)
+        )
+        if resp.status_code != 200:
+            logger.warning(f"查询 UID {uid} 昵称返回 HTTP {resp.status_code}")
+            return None
+        raw = resp.json()
     except (*_NET_ERRORS, json.JSONDecodeError, ValueError) as e:
         logger.warning(f"查询 UID {uid} 昵称失败: {get_exc_desc(e)}")
         return None

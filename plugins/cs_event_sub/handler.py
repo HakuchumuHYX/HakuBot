@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
-import pytz
 from nonebot import get_bot, logger
 from nonebot.adapters.onebot.v11 import Bot, Message, MessageSegment
 
@@ -65,9 +65,9 @@ def get_event_state(
     if end < start:
         return "UNKNOWN"
     tz = now.tzinfo
-    start_at = tz.localize(datetime.combine(start, time.min))
-    expires_at = tz.localize(
-        datetime.combine(end + timedelta(days=end_grace_days + 1), time.min)
+    start_at = datetime.combine(start, time.min, tzinfo=tz)
+    expires_at = datetime.combine(
+        end + timedelta(days=end_grace_days + 1), time.min, tzinfo=tz
     )
     if now >= expires_at:
         return "ENDED"
@@ -200,7 +200,7 @@ def build_completed_map_results(
 
 class EventHandler:
     def __init__(self):
-        self._tz = pytz.timezone(plugin_config.timezone)
+        self._tz = ZoneInfo(plugin_config.timezone)
         self._end_grace_days = plugin_config.auto_unsub_delay_days
         self._initialized_events: set[str] = set()
         self._unavailable_matches: set[str] = set()
@@ -231,7 +231,7 @@ class EventHandler:
 
     def _to_aware(self, iso_ts: str) -> datetime:
         dt = datetime.fromisoformat(iso_ts)
-        return dt.astimezone(self._tz) if dt.tzinfo is not None else self._tz.localize(dt)
+        return dt.astimezone(self._tz) if dt.tzinfo is not None else dt.replace(tzinfo=self._tz)
 
     def _prune_active_matches(
         self, event_id: str, live_ids: set[str], now: datetime

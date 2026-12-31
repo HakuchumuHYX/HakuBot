@@ -6,8 +6,8 @@ import asyncio
 import random
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
-import pytz
 from nonebot import logger, require
 
 require("nonebot_plugin_apscheduler")
@@ -41,7 +41,7 @@ class _Schedule:
 
 class EventScheduler:
     def __init__(self):
-        self._tz = pytz.timezone(plugin_config.timezone)
+        self._tz = ZoneInfo(plugin_config.timezone)
         self._end_grace_days = max(0, plugin_config.auto_unsub_delay_days)
         self._events: dict[str, _Schedule] = {}
         self._had_receivers = False
@@ -83,7 +83,7 @@ class EventScheduler:
 
     def _to_aware(self, iso_ts: str) -> datetime:
         dt = datetime.fromisoformat(iso_ts)
-        return dt.astimezone(self._tz) if dt.tzinfo is not None else self._tz.localize(dt)
+        return dt.astimezone(self._tz) if dt.tzinfo is not None else dt.replace(tzinfo=self._tz)
 
     def sync_events(self, *, wake: bool = False) -> None:
         subscribed = data_manager.get_all_subscribed_event_ids()
@@ -130,11 +130,10 @@ class EventScheduler:
         schedule = self._events.setdefault(event_id, _Schedule(now))
         state = get_event_state(sub, now, self._end_grace_days)
         if state == "NOT_ONGOING":
-            start_at = self._tz.localize(
-                datetime.combine(
-                    date.fromisoformat(sub.start_date),
-                    time.min,
-                )
+            start_at = datetime.combine(
+                date.fromisoformat(sub.start_date),
+                time.min,
+                tzinfo=self._tz,
             )
             schedule.next_check_at = start_at - timedelta(hours=UPCOMING_WINDOW_HOURS)
             return

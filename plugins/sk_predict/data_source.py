@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from utils.network.http import HttpError, get_client_session
+from utils.network.http import HttpError, get_http_client
 from plugins.sk_predict.config import plugin_config
 
 
@@ -11,11 +11,10 @@ class PredictApiError(RuntimeError):
 
 
 async def fetch_json(url: str) -> Any:
-    async with get_client_session().get(url) as resp:
-        if resp.status != 200:
-            text = await resp.text()
-            raise HttpError(resp.status, text or resp.reason)
-        return await resp.json(content_type=None)
+    resp = await get_http_client().get(url)
+    if resp.status_code != 200:
+        raise HttpError(resp.status_code, resp.text or resp.reason_phrase)
+    return resp.json()
 
 
 async def fetch_active_event(region: str) -> dict[str, Any]:

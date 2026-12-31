@@ -9,11 +9,10 @@ import math
 from datetime import datetime
 
 from nonebot import logger
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from plugins.cs_stats.config import TEMPLATE_DIR, plugin_config
 from plugins.cs_stats.fivee_api import avatar_url, level_icon, level_name
-from utils.rendering.engine import render_template
+from utils.rendering.engine import RenderTimeoutError, render_template
 
 WIDTH = 720
 # 头像、地图、武器图都是远程资源；等不到就渲染无图版，不退回文字
@@ -575,7 +574,7 @@ async def _render(template: str, **context) -> bytes:
         return await render_template(
             TEMPLATE_DIR, template, width=WIDTH, timeout=IMAGE_TIMEOUT_MS, show_images=True, **context
         )
-    except PlaywrightTimeoutError:
+    except RenderTimeoutError:
         logger.warning(f"[cs_stats] {template} 远程图片加载超时，改为渲染无图版本")
         return await render_template(TEMPLATE_DIR, template, width=WIDTH, show_images=False, **context)
 

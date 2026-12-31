@@ -9,7 +9,7 @@ import time
 import urllib.parse
 from hashlib import md5
 
-from utils.network.http import get_client_session
+from utils.network.http import get_http_client
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -72,10 +72,10 @@ async def get_wbi_keys() -> tuple[str, str]:
     if _wbi_keys["img_key"] and now - _wbi_keys["ts"] < _WBI_KEYS_TTL:
         return _wbi_keys["img_key"], _wbi_keys["sub_key"]
     # 未登录时 nav 返回 -101，但 data.wbi_img 照样有
-    async with get_client_session().get(
+    resp = await get_http_client().get(
         "https://api.bilibili.com/x/web-interface/nav", headers=HEADERS
-    ) as resp:
-        data = (await resp.json(content_type=None))["data"]["wbi_img"]
+    )
+    data = resp.json()["data"]["wbi_img"]
     img_key = data["img_url"].rsplit("/", 1)[1].split(".")[0]
     sub_key = data["sub_url"].rsplit("/", 1)[1].split(".")[0]
     _wbi_keys.update(img_key=img_key, sub_key=sub_key, ts=now)
@@ -92,9 +92,9 @@ async def get_ticket() -> str:
     now = time.time()
     if _ticket["ticket"] and now - _ticket["ts"] < _TICKET_TTL:
         return _ticket["ticket"]
-    async with get_client_session().post(
+    resp = await get_http_client().post(
         _TICKET_URL, params=ticket_params(int(now)), headers=HEADERS
-    ) as resp:
-        ticket = (await resp.json(content_type=None))["data"]["ticket"]
+    )
+    ticket = resp.json()["data"]["ticket"]
     _ticket.update(ticket=ticket, ts=now)
     return ticket

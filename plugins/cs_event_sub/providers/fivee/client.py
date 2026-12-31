@@ -6,9 +6,9 @@ import asyncio
 import time
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
-import pytz
 from nonebot import logger
 
 from plugins.cs_event_sub.config import plugin_config
@@ -52,7 +52,7 @@ class FiveEPlayClient:
     supports_event_mvp = False
 
     def __init__(self) -> None:
-        self._tz = pytz.timezone(plugin_config.timezone)
+        self._tz = ZoneInfo(plugin_config.timezone)
         self._interval = plugin_config.request_interval_seconds
         self._http: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()

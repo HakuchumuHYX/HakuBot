@@ -9,7 +9,6 @@ from io import BytesIO
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
-import aiohttp
 from PIL import Image
 
 from plugins.pixiv_id_fetcher.config import config
@@ -17,8 +16,7 @@ from utils.images.formats import detect_format, image_to_bytes, to_rgb
 from utils.network.http import (
     HttpError,
     download_bytes,
-    get_client_session,
-    get_effective_proxy,
+    get_http_client,
 )
 
 OAUTH_URL = "https://oauth.secure.pixiv.net/auth/token"
@@ -59,17 +57,16 @@ def _app_headers() -> dict[str, str]:
 
 
 async def _request(method: str, url: str, *, headers=None, **kwargs) -> dict:
-    async with get_client_session().request(
+    response = await get_http_client(proxy=config.proxy).request(
         method,
         url,
         headers={**_app_headers(), **(headers or {})},
-        proxy=get_effective_proxy(config.proxy),
-        timeout=aiohttp.ClientTimeout(total=config.timeout),
+        timeout=config.timeout,
         **kwargs,
-    ) as response:
-        if response.status != 200:
-            raise HttpError(response.status, "Pixiv 请求失败")
-        return await response.json()
+    )
+    if response.status_code != 200:
+        raise HttpError(response.status_code, "Pixiv 请求失败")
+    return response.json()
 
 
 async def _token() -> str:

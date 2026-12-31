@@ -1,8 +1,5 @@
 """lzst：从 lolicon API 抽一张图，合并转发发出去"""
 
-import asyncio
-
-import aiohttp
 from nonebot import logger, on_command
 from nonebot.adapters.onebot.v11 import Bot, Message, MessageEvent
 from nonebot.params import CommandArg
@@ -13,9 +10,9 @@ from core.cooldown import cooldown_remaining, mark_cooldown
 from core.settings import ConfigModel, load_config
 from utils.network.http import (
     HttpError,
+    NetworkError,
     download_bytes,
-    get_client_session,
-    get_effective_proxy,
+    get_http_client,
 )
 from utils.onebot.forward import send_forward_msg
 from utils.onebot.media import image_segment
@@ -49,14 +46,13 @@ async def _fetch(tag: str) -> dict | None:
     params = [("r18", config.r18), ("size", "regular"), ("size", "original")]
     if tag:
         params.append(("tag", tag))
-    async with get_client_session().get(
+    response = await get_http_client(proxy=config.proxy).get(
         API_URL,
         params=params,
-        proxy=get_effective_proxy(config.proxy),
-        timeout=aiohttp.ClientTimeout(total=config.timeout),
-    ) as response:
-        response.raise_for_status()
-        data = (await response.json())["data"]
+        timeout=config.timeout,
+    )
+    response.raise_for_status()
+    data = response.json()["data"]
     return data[0] if data else None
 
 
@@ -87,7 +83,7 @@ async def _(bot: Bot, event: MessageEvent, args: Message = CommandArg()):
 
     try:
         result = await _fetch_with_image(args.extract_plain_text().strip())
-    except (aiohttp.ClientError, asyncio.TimeoutError, HttpError) as e:
+    except (*NetworkError, HttpError) as e:
         logger.opt(exception=True).warning(f"[setu_plugin] 请求失败: {e}")
         await lzst.finish("请求涩图失败，请稍后再试")
     if result is None:

@@ -98,7 +98,3 @@ def reload_schedule_config():
 async def init_plugin():
     """插件初始化"""
     setup_scheduled_jobs()
-
-
-# 模块底部导入命令处理器，注册命令（command_handler 内对本模块使用延迟导入，避免循环导入）
-from plugins.daily_message import command_handler  # noqa: F401

@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-
-import pytz
+from zoneinfo import ZoneInfo
 
 from nonebot import on_command, logger
 from nonebot.adapters.onebot.v11 import (
@@ -69,7 +68,7 @@ def _by_event_id(subscriptions: list[EventSubscription]) -> list[EventSubscripti
 def _may_have_matches(sub: EventSubscription) -> bool:
     """赛事结束后订阅还会保留几天等赛果推送，但赛程页已不再有比赛。
     欧洲赛事决赛常打到北京时间次日凌晨，结束日之后再留 12 小时。"""
-    now = datetime.now(pytz.timezone(plugin_config.timezone))
+    now = datetime.now(ZoneInfo(plugin_config.timezone))
     return date.fromisoformat(sub.end_date) >= (now - timedelta(hours=12)).date()
 
 

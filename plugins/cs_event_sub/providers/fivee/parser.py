@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
-import pytz
 from nonebot import logger
 
 from plugins.cs_event_sub.models import (
@@ -46,7 +46,7 @@ def _parse_usd_prize(bonus: str) -> int:
     return max(amounts, default=0)
 
 
-def _parse_unix_seconds(raw_ts: Any, tz: pytz.BaseTzInfo) -> datetime | None:
+def _parse_unix_seconds(raw_ts: Any, tz: ZoneInfo) -> datetime | None:
     text = str(raw_ts or "").strip()
     if not text or not text.isdigit() or text == "0":
         return None
@@ -219,7 +219,7 @@ def parse_big_events(data: Any) -> list[EventInfo]:
 def parse_event_info(
     data: Any,
     event_id: str,
-    tz: pytz.BaseTzInfo,
+    tz: ZoneInfo,
     *,
     event_title: str = "",
 ) -> EventInfo:
@@ -258,7 +258,7 @@ def parse_event_info(
 def parse_event_matches(
     raw_matches: list[dict[str, Any]],
     event_id: str,
-    tz: pytz.BaseTzInfo,
+    tz: ZoneInfo,
     *,
     include_partial_tbd: bool = False,
 ) -> EventMatchesPage:
@@ -344,7 +344,7 @@ def parse_event_matches(
 def parse_event_results(
     raw_matches: list[dict[str, Any]],
     event_id: str,
-    tz: pytz.BaseTzInfo,
+    tz: ZoneInfo,
     *,
     max_results: int = 20,
 ) -> list[ResultInfo]:
@@ -415,7 +415,7 @@ def parse_event_results(
 def parse_match_stats(
     data: Any,
     match_id: str,
-    tz: pytz.BaseTzInfo,
+    tz: ZoneInfo,
     *,
     team1: str = "",
     team2: str = "",

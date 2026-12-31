@@ -16,11 +16,7 @@ from plugins.juya_daily_fetcher.render import render_issue
 from plugins.juya_daily_fetcher.summary import summarize
 from utils.json_io import atomic_write_json
 from utils.logging import get_exc_desc
-from utils.network.http import (
-    HttpError,
-    get_client_session,
-    get_effective_proxy,
-)
+from utils.network.http import HttpError, get_http_client
 from utils.onebot.forward import ForwardItem, send_forward_msg
 from utils.onebot.media import image_segment
 
@@ -52,20 +48,19 @@ async def _fetch_feed(state: dict) -> tuple[bytes, dict] | None:
         headers["If-None-Match"] = state["etag"]
     if state.get("last_modified"):
         headers["If-Modified-Since"] = state["last_modified"]
-    async with get_client_session().get(
+    response = await get_http_client().get(
         plugin_config.feed_url,
         headers=headers,
-        proxy=get_effective_proxy(),
-    ) as response:
-        if response.status == 304:
-            return None
-        if response.status >= 400:
-            raise HttpError(response.status, response.reason or "")
-        cache_headers = {
-            "etag": response.headers.get("ETag", ""),
-            "last_modified": response.headers.get("Last-Modified", ""),
-        }
-        return await response.read(), cache_headers
+    )
+    if response.status_code == 304:
+        return None
+    if response.status_code >= 400:
+        raise HttpError(response.status_code, response.reason_phrase or "")
+    cache_headers = {
+        "etag": response.headers.get("ETag", ""),
+        "last_modified": response.headers.get("Last-Modified", ""),
+    }
+    return response.content, cache_headers
 
 
 async def _enabled_groups() -> dict[int, Bot]:

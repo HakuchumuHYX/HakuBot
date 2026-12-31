@@ -24,13 +24,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-import aiohttp
 from nonebot import logger
 
 from core.lifecycle import runtime
 from utils.bilibili import ticket_params
 from utils.json_io import atomic_write_json
-from utils.network.http import get_client_session, get_effective_proxy
+from utils.network.http import NetworkError, get_http_client, make_timeout
 from utils.logging import get_exc_desc
 from utils.text import truncate
 from plugins.bili_dyn_sub.config import CREDENTIAL_FILE, plugin_config
@@ -68,7 +67,7 @@ _MUTABLE_COOKIE_KEYS = frozenset(
 )
 
 # 网络类异常（json.JSONDecodeError 是 ValueError 子类，一并归到这里）
-_NET_ERRORS = (aiohttp.ClientError, asyncio.TimeoutError, ValueError)
+_NET_ERRORS = (*NetworkError, ValueError)
 
 _MASK64 = 0xFFFFFFFFFFFFFFFF
 
@@ -318,8 +317,7 @@ class CredentialManager:
         """把响应 Set-Cookie 回写进持久 cookie（只收白名单里的匿名字段）"""
         now = time.time()
         changed: list[str] = []
-        for name, morsel in cookies.items():
-            value = morsel.value
+        for name, value in cookies.items():
             if (
                 not value
                 or name not in _MUTABLE_COOKIE_KEYS
@@ -362,8 +360,8 @@ class CredentialManager:
             "bili_ticket": min(now + TICKET_TTL_SECONDS, ttl_cap),
         }
         self._user_agent = plugin_config.user_agent
-        # cookie 按请求显式传入，session jar 里残留的上一代 buvid/ticket 会一起发出去，新旧指纹混发更易风控
-        get_client_session("bilibili").cookie_jar.clear_domain("bilibili.com")
+        # cookie 按请求显式传入，client jar 里残留的上一代 buvid/ticket 会一起发出去，新旧指纹混发更易风控
+        get_http_client("bilibili", proxy=plugin_config.proxy).cookies.clear()
         await self._save()
         self._next_retry_ts = 0.0
         suffix = (
@@ -497,24 +495,23 @@ class CredentialManager:
         headers = self.build_headers()
         if json_body is not None:
             headers["Content-Type"] = "application/json"
-        timeout = aiohttp.ClientTimeout(
-            total=plugin_config.http_timeout_total,
+        timeout = make_timeout(
+            plugin_config.http_timeout_total,
             connect=plugin_config.http_timeout_connect,
         )
         try:
-            async with get_client_session("bilibili").request(
+            resp = await get_http_client("bilibili", proxy=plugin_config.proxy).request(
                 method,
                 url,
                 params=params,
                 json=json_body,
                 headers=headers,
                 cookies=cookies,
-                proxy=get_effective_proxy(plugin_config.proxy),
                 timeout=timeout,
-            ) as resp:
-                if resp.status != 200:
-                    return None, f"HTTP {resp.status}"
-                raw = await resp.json(content_type=None)
+            )
+            if resp.status_code != 200:
+                return None, f"HTTP {resp.status_code}"
+            raw = resp.json()
         except _NET_ERRORS as e:
             return None, get_exc_desc(e)
         if not isinstance(raw, dict):

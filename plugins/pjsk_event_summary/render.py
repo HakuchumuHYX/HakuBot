@@ -1,9 +1,8 @@
 from pathlib import Path
 
 from nonebot import logger
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from utils.rendering.engine import render_template
+from utils.rendering.engine import RenderTimeoutError, render_template
 from plugins.pjsk_event_summary.models import EventSimple, EventDetail
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -24,7 +23,7 @@ async def _render(name: str, width: int, **ctx) -> bytes:
             **OUTPUT,
             **ctx,
         )
-    except PlaywrightTimeoutError:
+    except RenderTimeoutError:
         logger.warning(f"{name} 带远程图渲染超时，改出无图版")
         return await render_template(
             TEMPLATE_DIR, name, width=width, with_images=False, **OUTPUT, **ctx

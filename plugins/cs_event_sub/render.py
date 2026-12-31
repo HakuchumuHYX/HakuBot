@@ -4,11 +4,10 @@ import re
 from pathlib import Path
 from datetime import datetime
 from dataclasses import asdict
-import pytz
+from zoneinfo import ZoneInfo
 from nonebot import logger
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from utils.rendering.engine import render_template
+from utils.rendering.engine import RenderTimeoutError, render_template
 
 from plugins.cs_event_sub.config import DATA_SOURCE_LABELS, plugin_config
 from plugins.cs_event_sub.models import (
@@ -29,7 +28,7 @@ LEFTOVER_PATTERN = re.compile(r"^\d+\.\s*(.+?)\s+was left over$")
 
 
 async def _render(template_name: str, context: dict, width: int) -> bytes:
-    tz = pytz.timezone(plugin_config.timezone)
+    tz = ZoneInfo(plugin_config.timezone)
     context = {
         **context,
         "timestamp": datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S"),
@@ -45,7 +44,7 @@ async def _render(template_name: str, context: dict, width: int) -> bytes:
             show_images=True,
             **context,
         )
-    except PlaywrightTimeoutError:
+    except RenderTimeoutError:
         logger.warning(f"[CS_SUB] {template_name} 远程图片加载超时，改为渲染无图版本")
         return await render_template(
             TEMPLATE_DIR, template_name, width=width, show_images=False, **context

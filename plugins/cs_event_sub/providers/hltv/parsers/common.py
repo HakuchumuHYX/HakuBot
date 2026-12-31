@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-import pytz
 from nonebot import logger
 
 
@@ -65,13 +65,13 @@ def flag_of(img) -> tuple[str, str]:
     return (match.group(1) if match else ""), img.get("alt", "")
 
 
-def format_date(unix_timestamp: str, tz: pytz.BaseTzInfo) -> str:
+def format_date(unix_timestamp: str, tz: ZoneInfo) -> str:
     """保留年份；月日展示由渲染层负责。"""
     dt = parse_start_time(unix_timestamp, tz)
     return dt.date().isoformat() if dt else ""
 
 
-def parse_start_time(unix_timestamp: str, tz: pytz.BaseTzInfo) -> datetime | None:
+def parse_start_time(unix_timestamp: str, tz: ZoneInfo) -> datetime | None:
     """页面上的毫秒时间戳；待定的比赛没有这个属性。"""
     if not unix_timestamp:
         return None

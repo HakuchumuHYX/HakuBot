@@ -13,11 +13,13 @@ from zoneinfo import ZoneInfo
 
 import jinja2
 from nonebot import logger
-from playwright.async_api import Page
+from playwright.async_api import Page, TimeoutError as _PlaywrightTimeoutError
 
 from utils.paths import project_root
 from utils.rendering.browser import browser_pool
 from utils.rendering.fonts import font_css
+
+RenderTimeoutError = _PlaywrightTimeoutError
 
 
 def is_night(now: datetime | None = None) -> bool:

@@ -3,6 +3,7 @@ from nonebot.matcher import Matcher
 from nonebot.permission import SUPERUSER
 
 from plugins.daily_message.config_manager import plugin_config
+from plugins.daily_message.handlers import reload_schedule_config
 
 # 配置管理命令
 list_schedules = on_command(
@@ -35,11 +36,8 @@ async def list_schedules_handler(matcher: Matcher):
 async def reload_schedules_handler(matcher: Matcher):
     """重新加载定时任务配置"""
     try:
-        # 直接从 __init__ 模块导入，避免循环导入
-        from plugins.daily_message.handlers import reload_schedule_config
-
         reload_schedule_config()
-        await matcher.send("已重新加载定时任务配置")
     except Exception as e:
         logger.exception("重新加载定时任务失败")
-        await matcher.send(f"重新加载失败: {e}")
+        await matcher.finish(f"重新加载失败: {e}")
+    await matcher.send("已重新加载定时任务配置")

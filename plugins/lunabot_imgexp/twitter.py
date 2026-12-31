@@ -27,8 +27,7 @@ from utils.network.http import (
     download_bytes,
     download_image,
     download_to_file,
-    get_client_session,
-    get_effective_proxy,
+    get_http_client,
 )
 from plugins.lunabot_imgexp.image_utils import (
     concat_images,
@@ -82,11 +81,10 @@ async def get_x_content(url: str) -> Tweet:
             "链接格式不正确，需要形如 https://x.com/xxx/status/12345 的推文链接"
         )
 
-    async with get_client_session().get(
+    resp = await get_http_client(proxy=config.proxy).get(
         FXTWITTER_API.format(match.group(1)),
-        proxy=get_effective_proxy(config.proxy),
-    ) as resp:
-        data = await resp.json(content_type=None)
+    )
+    data = resp.json()
     if data.get("code") != 200:
         raise ReplyException(
             f"获取推文失败（{data.get('code')} {data.get('message')}），"

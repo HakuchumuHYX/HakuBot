@@ -6,8 +6,8 @@ import asyncio
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
-import pytz
 from bs4 import BeautifulSoup
 from nonebot import logger
 
@@ -50,7 +50,7 @@ class HLTVClient:
     supports_event_mvp = True
 
     def __init__(self) -> None:
-        self._tz = pytz.timezone(plugin_config.timezone)
+        self._tz = ZoneInfo(plugin_config.timezone)
         self._timeout = plugin_config.flaresolverr_timeout_seconds
         self._interval = plugin_config.request_interval_seconds
         self._cooldown = plugin_config.block_cooldown_seconds

@@ -21,17 +21,19 @@ from pathlib import Path
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
-import aiohttp
 from markupsafe import Markup, escape
 from nonebot.adapters.onebot.v11 import Message, MessageSegment
 from nonebot import logger
 from PIL import Image
 from PIL.Image import Image as PILImage
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from utils.rendering.engine import render_template, render_template_pages
+from utils.rendering.engine import (
+    RenderTimeoutError,
+    render_template,
+    render_template_pages,
+)
 from utils.onebot.media import image_segment
-from utils.network.http import HttpError, download_bytes
+from utils.network.http import HttpError, NetworkError, download_bytes
 from utils.logging import get_exc_desc
 from plugins.bili_dyn_sub import api
 from plugins.bili_dyn_sub.article import Article, excerpt, parse_article
@@ -45,8 +47,7 @@ SEPARATOR = "--------------"  # 14 个 "-"
 # 配图下载 / 解码失败只放弃合并，不影响推送
 _PIC_ERRORS = (
     HttpError,
-    aiohttp.ClientError,
-    asyncio.TimeoutError,
+    *NetworkError,
     OSError,
     ValueError,
 )
@@ -343,7 +344,7 @@ async def _render_card(parsed: ParsedDynamic, article: Article | None) -> bytes:
 
     try:
         return await render(True)
-    except PlaywrightTimeoutError:
+    except RenderTimeoutError:
         logger.warning(f"动态 {parsed.dyn_id} 带头像/封面渲染超时，改出无图版")
         return await render(False)
 

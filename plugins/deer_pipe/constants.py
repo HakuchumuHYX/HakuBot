@@ -16,4 +16,3 @@ TEMPLATE_DIR: Path = PLUGIN_PATH / "templates"
 DATABASE_VERSION: int = 3  # 升级版本号以支持年份字段
 DATABASE_NAME: str = f"userdata-v{DATABASE_VERSION}.db"
 DATABASE_PATH: Path = PluginPaths("deer_pipe").data / DATABASE_NAME
-DATABASE_URL: str = f"sqlite+aiosqlite:///{DATABASE_PATH}"

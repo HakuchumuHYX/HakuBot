@@ -4,11 +4,15 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import aiohttp
 from nonebot import logger
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 
-from utils.network.http import DownloadTooLarge, HttpError, temporary_download
+from utils.network.http import (
+    DownloadTooLarge,
+    HttpError,
+    NetworkError,
+    temporary_download,
+)
 from utils.onebot.media import outbound_media_path
 
 # 静态图和 GIF 共用一个上限：QQ 图片链接没有扩展名，下载前分不出是不是 GIF
@@ -54,7 +58,7 @@ async def download_temp(
         raise UserInputError(f"文件超过 {max_bytes // 1024 // 1024}MB 上限") from e
     except HttpError as e:
         raise ProcessingError(f"下载失败（HTTP {e.status_code}）") from e
-    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+    except NetworkError as e:
         raise ProcessingError("下载失败（网络错误或超时）") from e
 
 

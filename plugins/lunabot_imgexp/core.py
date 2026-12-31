@@ -15,8 +15,7 @@ from plugins.lunabot_imgexp.config import config
 from utils.network.flaresolverr import flaresolverr
 from utils.network.http import (
     DEFAULT_TIMEOUT,
-    get_client_session,
-    get_effective_proxy,
+    get_http_client,
 )
 from utils.network.images import fetch_image
 from utils.rendering.engine import render_template
@@ -257,48 +256,45 @@ async def search_googlelens(
         img_url_encoded = quote(img_url, safe="")
         serp_url = f"https://serpapi.com/search.json?engine=google_lens&url={img_url_encoded}&api_key={serp_apikey}"
 
-        proxy = get_effective_proxy(config.proxy)
-        async with get_client_session().get(
+        response = await get_http_client(proxy=config.proxy).get(
             serp_url,
-            proxy=proxy,
             timeout=DEFAULT_TIMEOUT,
-        ) as response:
-            if response.status != 200:
-                error_text = await response.text()
-                raise Exception(
-                    f"HTTP {response.status} {response.reason}: {error_text}"
-                )
+        )
+        if response.status_code != 200:
+            raise Exception(
+                f"HTTP {response.status_code} {response.reason_phrase}: {response.text}"
+            )
 
-            data = await response.json()
-            if "error" in data:
-                raise Exception(f"SerpApi Error: {data['error']}")
+        data = response.json()
+        if "error" in data:
+            raise Exception(f"SerpApi Error: {data['error']}")
 
-            results = data.get("visual_matches", [])
-            results = [
-                item for item in results if item.get("title") and item.get("link")
-            ][:limit]
+        results = data.get("visual_matches", [])
+        results = [
+            item for item in results if item.get("title") and item.get("link")
+        ][:limit]
 
-            source_icon_urls = [item.get("source_icon") for item in results]
-            source_icons = await download_batch_thumbnails(source_icon_urls)
+        source_icon_urls = [item.get("source_icon") for item in results]
+        source_icons = await download_batch_thumbnails(source_icon_urls)
 
-            thumbnail_urls = [item.get("thumbnail") for item in results]
-            thumbnails = await download_batch_thumbnails(thumbnail_urls)
+        thumbnail_urls = [item.get("thumbnail") for item in results]
+        thumbnails = await download_batch_thumbnails(thumbnail_urls)
 
-            items = [
-                ImageSearchResultItem(
-                    title=item["title"],
-                    url=item["link"],
-                    source=item.get("source"),
-                    source_icon=source_icon,
-                    thumbnail=thumbnail,
-                )
-                for item, source_icon, thumbnail in zip(
-                    results, source_icons, thumbnails
-                )
-            ]
+        items = [
+            ImageSearchResultItem(
+                title=item["title"],
+                url=item["link"],
+                source=item.get("source"),
+                source_icon=source_icon,
+                thumbnail=thumbnail,
+            )
+            for item, source_icon, thumbnail in zip(
+                results, source_icons, thumbnails
+            )
+        ]
 
-            logger.debug(f"从 GoogleLens 搜索到 {len(items)} 个结果")
-            return ImageSearchResult(source="GoogleLens", results=items)
+        logger.debug(f"从 GoogleLens 搜索到 {len(items)} 个结果")
+        return ImageSearchResult(source="GoogleLens", results=items)
 
     except Exception as e:
         logger.warning(f"从 GoogleLens 搜索图片 {img_url} 失败: {e}")

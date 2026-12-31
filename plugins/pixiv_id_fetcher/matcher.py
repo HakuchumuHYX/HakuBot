@@ -1,10 +1,8 @@
 """pixiv <pid>：单页直接发，多页和 R18 用合并转发，动图转成 GIF；图片被拒时改发链接"""
 
-import asyncio
 import re
 from typing import NoReturn
 
-import aiohttp
 from nonebot import logger, on_command
 from nonebot.adapters.onebot.v11 import Bot, Message, MessageEvent, MessageSegment
 from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
@@ -20,7 +18,11 @@ from plugins.pixiv_id_fetcher.client import (
     fetch_ugoira_gif,
 )
 from plugins.pixiv_id_fetcher.config import config
-from utils.network.http import DownloadTooLarge, HttpError
+from utils.network.http import (
+    DownloadTooLarge,
+    HttpError,
+    NetworkError as HttpNetworkError,
+)
 from utils.onebot.forward import ForwardSendError, send_forward_msg
 from utils.onebot.media import image_segment
 from utils.onebot.rules import command_boundary
@@ -52,7 +54,7 @@ async def _finish_failed(pid: int, e: Exception) -> NoReturn:
     """在 except 块里调用：按异常类型记日志，并回复用户"""
     if isinstance(e, HttpError):
         reply = _HTTP_ERROR_TEXTS.get(e.status_code, "获取 Pixiv 图片失败，请稍后再试")
-    elif isinstance(e, (aiohttp.ClientError, asyncio.TimeoutError)):
+    elif isinstance(e, HttpNetworkError):
         reply = "连接 Pixiv 失败，请检查网络或代理"
     elif isinstance(e, DownloadTooLarge):
         reply = "图片或动图文件过大，已停止发送"
